@@ -109,17 +109,24 @@ export const mergeGenerationConfig = (
   controls: GenerationControls,
 ): Record<string, unknown> => {
   const currentExtraBody = asObject(generation.extra_body);
-  const currentThinking = asObject(currentExtraBody.thinking);
-  const next: Record<string, unknown> = {
-    ...generation,
-    extra_body: {
-      ...currentExtraBody,
-      thinking: {
-        ...currentThinking,
-        type: controls.thinkingEnabled ? "enabled" : "disabled",
-      },
-    },
-  };
+  const thinking = { ...asObject(currentExtraBody.thinking) };
+  if (controls.thinkingEnabled) {
+    delete thinking.type;
+  } else {
+    thinking.type = "disabled";
+  }
+  const extraBody = { ...currentExtraBody };
+  if (Object.keys(thinking).length) {
+    extraBody.thinking = thinking;
+  } else {
+    delete extraBody.thinking;
+  }
+  const next: Record<string, unknown> = { ...generation };
+  if (Object.keys(extraBody).length) {
+    next.extra_body = extraBody;
+  } else {
+    delete next.extra_body;
+  }
   const reasoningEffort = controls.thinkingEnabled
     ? controls.reasoningEffort.trim()
     : "";

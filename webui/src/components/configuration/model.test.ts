@@ -85,6 +85,19 @@ describe("agent personalization", () => {
 });
 
 describe("generation controls", () => {
+  it.each([undefined, "enabled", "disabled"])(
+    "omits the enabled switch when the saved type is %s",
+    (type) => {
+      const generation = type
+        ? { extra_body: { thinking: { type } } }
+        : {};
+      expect(mergeGenerationConfig(generation, {
+        thinkingEnabled: true,
+        reasoningEffort: "",
+      })).toEqual({});
+    },
+  );
+
   it("defaults thinking to enabled and leaves reasoning effort unset", () => {
     expect(generationControlsFromConfig({})).toEqual({
       thinkingEnabled: true,
@@ -101,7 +114,7 @@ describe("generation controls", () => {
     ).toEqual({ thinkingEnabled: false, reasoningEffort: "high" });
   });
 
-  it("writes thinking while preserving unrelated generation values", () => {
+  it("omits the thinking switch while preserving unrelated generation values", () => {
     expect(
       mergeGenerationConfig(
         {
@@ -115,7 +128,7 @@ describe("generation controls", () => {
       reasoning_effort: "max",
       extra_body: {
         vendor_flag: true,
-        thinking: { budget: 2048, type: "enabled" },
+        thinking: { budget: 2048 },
       },
     });
   });
@@ -128,7 +141,6 @@ describe("generation controls", () => {
       }),
     ).toEqual({
       reasoning_effort: "provider-balanced",
-      extra_body: { thinking: { type: "enabled" } },
     });
   });
 

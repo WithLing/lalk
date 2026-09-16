@@ -550,7 +550,7 @@ export function ConfigurationPage({
                           >
                             <span>
                               <strong>思考模式</strong>
-                              <small>默认开启；关闭时发送 thinking.type=disabled</small>
+                              <small>开启时不发送开关参数，使用模型默认行为；关闭时发送 thinking.type=disabled</small>
                             </span>
                             <i className={`generation-switch ${thinkingEnabled ? "enabled" : ""}`} aria-hidden="true"><b /></i>
                           </button>
