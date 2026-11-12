@@ -124,6 +124,33 @@ def test_health_and_websocket_commands(tmp_path: Path) -> None:
     assert controller.stopped is True
 
 
+def test_websocket_rejects_malformed_json_and_accepts_reconnect(tmp_path: Path) -> None:
+    app = create_app(
+        config_path=tmp_path / "config.json",
+        controller=cast(RuntimeController, StubController()),
+    )
+
+    with TestClient(app) as client:
+        with client.websocket_connect("/ws") as websocket:
+            assert websocket.receive_json()["type"] == "snapshot"
+            websocket.send_text("{")
+            with pytest.raises(WebSocketDisconnect) as disconnect:
+                websocket.receive_json()
+
+        assert disconnect.value.code == 1008
+        assert disconnect.value.reason == "Invalid command"
+
+        with client.websocket_connect("/ws") as websocket:
+            assert websocket.receive_json()["type"] == "snapshot"
+            websocket.send_json({"id": "1", "type": "session.start"})
+            assert websocket.receive_json() == {
+                "type": "command.result",
+                "id": "1",
+                "ok": True,
+                "data": {"session_id": "session-1"},
+            }
+
+
 def test_model_list_endpoint(
     tmp_path: Path,
     monkeypatch: pytest.MonkeyPatch,

@@ -4,6 +4,7 @@ import asyncio
 import logging
 from collections.abc import AsyncIterator
 from contextlib import asynccontextmanager
+from json import JSONDecodeError
 from pathlib import Path
 
 from fastapi import FastAPI, HTTPException, Request, WebSocket, WebSocketDisconnect
@@ -124,7 +125,11 @@ def create_app(
         )
         try:
             while True:
-                raw = await websocket.receive_json()
+                try:
+                    raw = await websocket.receive_json()
+                except JSONDecodeError:
+                    await websocket.close(code=1008, reason="Invalid command")
+                    return
                 try:
                     command = COMMAND_ADAPTER.validate_python(raw)
                 except ValidationError as error:
