@@ -59,6 +59,7 @@ class Model:
         self.audio = []
         self.requests = []
         self.cancelled = []
+        self.interruptions = []
         self.closed = False
         self.seq = 0
         self.gate = asyncio.Event()
@@ -93,8 +94,10 @@ class Model:
     async def request_response(self, *, request_id):
         self.requests.append(request_id)
 
-    async def interrupt(self, *, response_id, played_ms=0):
-        self.cancelled.append(response_id)
+    async def interrupt(self, *, response_id, played_ms=0, cancel_response=True):
+        self.interruptions.append((response_id, played_ms, cancel_response))
+        if cancel_response:
+            self.cancelled.append(response_id)
 
     async def close(self):
         self.closed = True

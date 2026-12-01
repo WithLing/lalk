@@ -131,7 +131,7 @@ class RealtimeSession:
         self._writes_pending = 0
         self._turns: dict[str, int] = {}
         self._turn_id = 0
-        self._play_start_frames = 0
+        self._play_start_frames: dict[str, int] = {}
 
     @property
     def session_id(self) -> str:
@@ -296,9 +296,12 @@ class RealtimeSession:
                 self._request_sent = True
                 await self._model.request_response(request_id=command.value)
             elif command.kind == "interrupt":
-                # Avoid a delayed cancellation affecting a newer response.
-                if self._active == command.value:
-                    await self._model.interrupt(response_id=command.value)
+                rid, played_ms, cancel = command.value
+                await self._model.interrupt(
+                    response_id=rid,
+                    played_ms=played_ms,
+                    cancel_response=cancel and self._active == rid,
+                )
             else:
                 if command.kind == "text":
                     seq = await self._model.append_text(command.value)
@@ -334,6 +337,7 @@ class RealtimeSession:
         if kind == "model":
             self._model_event(value)
         elif kind == "text":
+            self._awaiting_user = False
             self._interrupt_output(cancel_model=True)
             self._write(_Write("text", value, True))
         elif kind == "interrupt":
@@ -365,6 +369,7 @@ class RealtimeSession:
             if epoch != self._epoch or rid in self._suppressed:
                 return
             self._playing_ids.discard(rid)
+            self._play_start_frames.pop(rid, None)
             if self._playing == rid:
                 self._playing = ""
             if rid in self._successful:
@@ -418,7 +423,7 @@ class RealtimeSession:
             if self._speaking or self._cancel_requested:
                 self._suppressed.add(rid)
                 if self._cancel_requested:
-                    self._write(_Write("interrupt", rid))
+                    self._write(_Write("interrupt", (rid, 0, True)))
                 self._cancel_requested = False
             else:
                 self._awaiting_user = False
@@ -461,7 +466,6 @@ class RealtimeSession:
             ):
                 if not self._playing:
                     self._playing = rid
-                    self._play_start_frames = self._audio.played_frames
                     self._observers.emit(
                         PlaybackEvent(
                             session_id=self.session_id,
@@ -500,7 +504,10 @@ class RealtimeSession:
             self._cancel_requested = False
             if event.fatal:
                 raise RuntimeError(event.error)
-            if event.status == "busy" and not self._active:
+            self._error("request_response", RuntimeError(event.error), fatal=False)
+            # A rejected request must not spin on the same pending report.
+            # Let the next user turn or explicit text submission resume it.
+            if not self._active:
                 self._awaiting_user = True
         elif kind == "error":
             if event.fatal:
@@ -509,11 +516,19 @@ class RealtimeSession:
 
     def _interrupt_output(self, *, cancel_model: bool) -> None:
         rid = self._active or self._playing
-        if self._active:
-            self._suppressed.add(self._active)
-            if cancel_model:
-                self._write(_Write("interrupt", self._active))
-        self._suppressed.update(self._playing_ids)
+        targets = self._playing_ids | ({self._active} if self._active else set())
+        for target in targets - self._suppressed:
+            baseline = self._play_start_frames.get(target)
+            played_ms = (
+                max(0, self._audio.played_frames - baseline)
+                * 1000
+                // self._audio.output_format.sample_rate
+                if baseline is not None
+                else 0
+            )
+            self._write(_Write("interrupt", (target, played_ms, cancel_model)))
+        self._suppressed.update(targets)
+        self._play_start_frames.clear()
         self._playing_ids.clear()
         if self._requested and self._request_sent and cancel_model:
             self._cancel_requested = True
@@ -554,6 +569,9 @@ class RealtimeSession:
                 chunk.data if chunk else b"", last=chunk is None
             )
             if converted.data:
+                # Capture the baseline only when this response reaches the
+                # speaker, after the previous response's playback boundary.
+                self._play_start_frames.setdefault(rid, self._audio.played_frames)
                 await self._audio.write(converted)
             if chunk is None:
                 await self._audio.wait_for_playback()

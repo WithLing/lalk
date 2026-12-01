@@ -204,9 +204,10 @@ class QwenRealtime:
         *,
         response_id: str | None,
         played_ms: int = 0,
+        cancel_response: bool = True,
     ) -> None:
         # No input_audio_buffer.clear and no undocumented truncate command.
-        if response_id:
+        if cancel_response and response_id:
             # Recheck under the send lock: cancellation is not targeted by Qwen.
             async with self._lock:
                 if self._ws is not None and response_id == self._active_response:

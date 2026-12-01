@@ -325,6 +325,10 @@ async def test_live_qwen_voice_barge_in_keeps_next_turn():
     reason="Set LALK_LIVE_WORKER=1 and BUMBLEHIVE_* for a real worker provider",
 )
 async def test_live_real_worker_reads_file_and_continues_same_task(tmp_path):
+    await check_real_worker_round_trip(tmp_path, _live_model)
+
+
+async def check_real_worker_round_trip(tmp_path, model_factory):
     import time
 
     from lalk.observability import ToolCallStartedEvent
@@ -357,7 +361,7 @@ async def test_live_real_worker_reads_file_and_continues_same_task(tmp_path):
         component = SubAgentTool(runtime)
         session = RealtimeSession(
             audio=audio,
-            model=_live_model(
+            model=model_factory(
                 instructions=(
                     "用中文简短回答。复杂文件任务交给后台助手。"
                     f"worker 工作目录是 {tmp_path}。"
