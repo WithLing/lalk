@@ -33,7 +33,8 @@ dependencies = [
     # pyrnnoise 0.4.x uses audiolab's pre-0.5 Graph API and PyAV's older abuffer API.
     "audiolab>=0.4.9,<0.5",
     "av>=17.0,<17.1",
-    "bumblehive>=0.3.0,<3",
+    "bumblehive>=0.4.1,<3",
+    "jsonschema>=4,<5",
     "numpy>=1.26.4,<3",
     "onnxruntime~=1.24.3",
     "pyrnnoise~=0.4.3",
@@ -44,6 +45,7 @@ dependencies = [
 ]
 
 [project.optional-dependencies]
+proxy = ["python-socks>=2,<4"]
 build = [
     "pyinstaller==6.21.0",
 ]

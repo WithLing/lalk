@@ -12,6 +12,7 @@ from .metrics import TurnMetrics
 class Component(StrEnum):
     """Voice session component that produced an event."""
 
+    REALTIME = "realtime"
     SESSION = "session"
     AUDIO = "audio"
     VAD = "vad"
@@ -229,3 +230,24 @@ class ErrorEvent(VoiceEvent):
     error_type: str
     fatal: bool
     turn_id: int | None = None
+
+
+@dataclass(frozen=True, slots=True, kw_only=True)
+class RealtimeResponseEvent(VoiceEvent):
+    """Native realtime response lifecycle or final spoken/text transcript."""
+
+    response_id: str
+    kind: str
+    text: str = ""
+    status: str = ""
+
+
+@dataclass(frozen=True, slots=True, kw_only=True)
+class BackgroundTaskEvent(VoiceEvent):
+    """Worker lifecycle and bidirectional messages, correlated by run and task."""
+
+    task_id: str
+    run_id: str
+    kind: str
+    content: str = ""
+    request_reply: bool = False

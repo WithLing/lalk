@@ -8,9 +8,12 @@ from .instructions import (
 )
 
 __all__ = [
+    "SubAgentTool",
     "AgentTurn",
     "BumblehiveAgent",
     "DEFAULT_ROLE_INSTRUCTIONS",
     "VOICE_AGENT_INSTRUCTIONS",
     "compose_voice_agent_instructions",
 ]
+
+from .subagent import SubAgentTool

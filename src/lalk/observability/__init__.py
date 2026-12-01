@@ -3,6 +3,7 @@
 from .events import (
     AgentRequestEvent,
     AgentTextEvent,
+    BackgroundTaskEvent,
     Component,
     ComponentEvent,
     ComponentState,
@@ -12,6 +13,7 @@ from .events import (
     MetricsEvent,
     PlaybackEvent,
     PlaybackState,
+    RealtimeResponseEvent,
     SessionEvent,
     SessionState,
     SpeechEvent,
@@ -30,6 +32,8 @@ from .metrics import TurnMetrics
 from .observer import VoiceObserver
 
 __all__ = [
+    "BackgroundTaskEvent",
+    "RealtimeResponseEvent",
     "AgentRequestEvent",
     "AgentTextEvent",
     "Component",

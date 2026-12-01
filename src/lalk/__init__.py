@@ -2,4 +2,11 @@
 
 from .session import ConversationInactivityPolicy, InactivityAction, VoiceSession
 
-__all__ = ["ConversationInactivityPolicy", "InactivityAction", "VoiceSession"]
+__all__ = [
+    "RealtimeSession",
+    "ConversationInactivityPolicy",
+    "InactivityAction",
+    "VoiceSession",
+]
+
+from .session.realtime import RealtimeSession
