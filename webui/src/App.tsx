@@ -1,3 +1,4 @@
+import { WorkersPanel } from "./components/WorkersPanel";
 import { useCallback, useEffect, useState } from "react";
 import { brand } from "./brand";
 import { ConfigurationPage } from "./components/ConfigurationPage";
@@ -273,6 +274,7 @@ export default function App() {
               )}
             </aside>
           </div>
+          <WorkersPanel workers={state.workers} />
           <div className="resize-handle horizontal" />
           <EventsPanel
             logs={state.logs}

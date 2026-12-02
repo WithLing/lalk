@@ -33,7 +33,10 @@ export const getConfig = () => request<ConfigResponse>("/api/config");
 export const saveConfig = (config: AppConfig) =>
   request<ConfigResponse>("/api/config", {
     method: "PUT",
-    body: JSON.stringify(config),
+    body: JSON.stringify({...config,
+      asr: config.mode === "realtime" && !config.asr?.settings.api_key ? null : config.asr,
+      tts: config.mode === "realtime" && !config.tts?.settings.api_key ? null : config.tts,
+    }),
   });
 
 export const getModels = (baseUrl: string, apiKey: string) =>
@@ -41,3 +44,6 @@ export const getModels = (baseUrl: string, apiKey: string) =>
     method: "POST",
     body: JSON.stringify({ base_url: baseUrl, api_key: apiKey }),
   });
+
+export const getWorkerHistory = (id: string) => request<{messages: unknown[]}>(`/api/workers/${encodeURIComponent(id)}`);
+export const cancelWorker = (id: string) => request(`/api/workers/${encodeURIComponent(id)}/cancel`, {method: "POST"});

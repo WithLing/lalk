@@ -124,6 +124,7 @@ export interface LiveTranscript {
 }
 
 export interface RuntimeSnapshot {
+  workers?: Worker[];
   runtime_state: RuntimeStatus;
   stage: RuntimeStage;
   stage_started_at: number | null;
@@ -146,6 +147,11 @@ export interface SnapshotMessage {
 export interface RuntimeEventMessage {
   seq: number;
   type:
+    | "realtime.update"
+    | "background.message"
+    | "worker.state"
+    | "worker.event"
+    | "worker.error"
     | "runtime.state"
     | "session.state"
     | "component.state"
@@ -207,7 +213,33 @@ export interface AudioConfig {
   noise_suppression: boolean;
 }
 
+export interface RealtimeConfig {
+  provider: "qwen" | "openai";
+  api_key: string;
+  model: string;
+  url: string | null;
+  voice: string | null;
+  proxy: string | null;
+  instructions: string;
+  speech_rate: number;
+  enable_speech_emotion: boolean;
+  output_language: string;
+  transcription_model: string;
+}
+
+export interface Worker {
+  task_id: string;
+  parent_id: string;
+  title: string;
+  status: string;
+  run_id: string;
+  result: string;
+  trace: Array<{kind: string; payload: Record<string, unknown>}>;
+}
+
 export interface AppConfig {
+  mode?: "pipeline" | "realtime";
+  realtime?: RealtimeConfig | null;
   audio: AudioConfig;
   vad: {
     threshold: number;

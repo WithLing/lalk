@@ -50,7 +50,21 @@ export function ConfigurationPage({
   onRetry: () => void;
   onSave: (config: AppConfig) => Promise<void>;
 }) {
-  const base = useMemo(() => structuredClone(config ?? DEFAULT_CONFIG), [config]);
+  const base = useMemo(() => {
+    const value = structuredClone(config ?? DEFAULT_CONFIG);
+    value.asr ??= structuredClone(DEFAULT_CONFIG.asr);
+    value.tts ??= structuredClone(DEFAULT_CONFIG.tts);
+    return value;
+  }, [config]);
+  const [mode, setMode] = useState(base.mode ?? "pipeline");
+  const [realtime, setRealtime] = useState(base.realtime ?? {
+    provider: "qwen" as "qwen" | "openai", api_key: "",
+    model: "qwen-audio-3.1-realtime-flash", url: null as string | null,
+    voice: null as string | null, proxy: null as string | null,
+    instructions: "", speech_rate: 1,
+    enable_speech_emotion: true, output_language: "zh",
+    transcription_model: "gpt-4o-mini-transcribe",
+  });
   const providerConfig = asObject(base.bumblehive.provider);
   const agentConfig = asObject(base.bumblehive.agent);
   const generationConfig = asObject(base.bumblehive.generation);
@@ -134,6 +148,10 @@ export function ConfigurationPage({
   useEffect(() => {
     if (!config) return;
     const stored = structuredClone(config);
+    stored.asr ??= structuredClone(DEFAULT_CONFIG.asr);
+    stored.tts ??= structuredClone(DEFAULT_CONFIG.tts);
+    setMode(stored.mode ?? "pipeline");
+    if (stored.realtime) setRealtime(stored.realtime);
     const storedProvider = asObject(stored.bumblehive.provider);
     const storedAgent = asObject(stored.bumblehive.agent);
     const storedGeneration = generationControlsFromConfig(
@@ -307,6 +325,8 @@ export function ConfigurationPage({
     );
     return {
       ...base,
+      mode,
+      realtime: mode === "realtime" ? realtime : base.realtime,
       audio: {
         ...base.audio,
         noise_suppression: noiseSuppression,
@@ -351,7 +371,11 @@ export function ConfigurationPage({
   };
 
   const save = async () => {
-    if (!asrReady) {
+    if (mode === "realtime" && (!realtime.api_key.trim() || !realtime.model.trim())) {
+      setError("请填写 Realtime API Key 和模型名称。");
+      return;
+    }
+    if (mode === "pipeline" && !asrReady) {
       setError("请填写 Qwen Audio 的 API Key。");
       setStep("asr");
       return;
@@ -361,12 +385,12 @@ export function ConfigurationPage({
       setStep("agent");
       return;
     }
-    if (!ttsReady) {
+    if (mode === "pipeline" && !ttsReady) {
       setError("请选择语音服务，并填写 API Key 和音色 ID。");
       setStep("tts");
       return;
     }
-    if (followupError) {
+    if (mode === "pipeline" && followupError) {
       setError(followupError);
       setStep("agent");
       return;
@@ -422,12 +446,41 @@ export function ConfigurationPage({
       <div className="configuration-scroll">
         <section className="configuration-shell">
           <ConfigurationHeader backLabel={backLabel} onBack={handleBack} />
+          <section className="configuration-panel" style={{padding: "20px"}}>
+            <label>对话模式 <select value={mode} disabled={active} onChange={(e) => {
+              setMode(e.target.value as "pipeline" | "realtime"); setStep("agent"); markDirty();
+            }}><option value="pipeline">管道：ASR → Agent → TTS</option><option value="realtime">Realtime + 后台 Agent</option></select></label>
+            {mode === "realtime" && <div style={{display: "grid", gap: "12px", marginTop: "16px"}}>
+              <p>前台直接收发音频，下方智能体配置用于后台任务。主动来电、管道开场和空闲追问暂不用于此模式。</p>
+              <label>Realtime 服务 <select value={realtime.provider} disabled={active} onChange={(e) => {
+                const provider = e.target.value as "qwen" | "openai";
+                setRealtime({...realtime, provider, model: provider === "qwen" ? "qwen-audio-3.1-realtime-flash" : "gpt-realtime-2.1", voice: null, url: null}); markDirty();
+              }}><option value="qwen">Qwen</option><option value="openai">OpenAI</option></select></label>
+              {([ ["api_key", "API Key"], ["model", "模型"], ["url", "WebSocket 地址（留空用默认地址）"],
+                ["voice", "音色（留空用默认音色）"], ["proxy", "代理地址（留空直连）"], ["instructions", "补充提示词（可选）"],
+              ] as const).map(([key, label]) => <label key={key}>{label}<input disabled={active}
+                type={key === "api_key" ? "password" : "text"} value={realtime[key] ?? ""}
+                onChange={(e) => {setRealtime({...realtime, [key]: e.target.value || (key === "url" || key === "voice" || key === "proxy" ? null : "")}); markDirty();}} /></label>)}
+              <p>补充提示词用于角色风格、语言和业务偏好；基础语音与工具协作规则始终保留。留空使用默认行为。</p>
+              {realtime.provider === "qwen" && <>
+                <label>语速 <input type="number" min="0.5" max="2" step="0.1" value={realtime.speech_rate} disabled={active}
+                  onChange={(e) => {setRealtime({...realtime, speech_rate: Number(e.target.value)}); markDirty();}} /></label>
+                <label><input type="checkbox" checked={realtime.enable_speech_emotion} disabled={active}
+                  onChange={(e) => {setRealtime({...realtime, enable_speech_emotion: e.target.checked}); markDirty();}} />输出情绪增强</label>
+                <label>输出语言 <input value={realtime.output_language} disabled={active}
+                  onChange={(e) => {setRealtime({...realtime, output_language: e.target.value}); markDirty();}} /></label>
+              </>}
+              <button type="button" disabled={active || saveState === "saving"} onClick={() => void save()}>{saveButtonLabel}</button>
+              <span role="status">{saveStatus}</span>
+            </div>}
+          </section>
           <nav className="configuration-chain" aria-label="语音处理链路">
             {([
               ["asr", "语音识别", asrReady ? "已填写" : "待配置"],
               ["agent", "智能体", agentReady ? "已填写" : "待配置"],
               ["tts", "语音合成", ttsReady ? "已填写" : "待配置"],
             ] as const).map(([item, label, badge], index) => {
+              if (mode === "realtime" && item !== "agent") return null;
               const ready = stageStatus(item);
               return (
                 <button
@@ -444,7 +497,7 @@ export function ConfigurationPage({
             })}
           </nav>
 
-          {step === "asr" && (
+          {mode === "pipeline" && step === "asr" && (
             <section className="configuration-panel">
               <div className="configuration-body">
                 <ASRConfiguration
@@ -736,7 +789,7 @@ export function ConfigurationPage({
             </section>
           )}
 
-          {step === "tts" && (
+          {mode === "pipeline" && step === "tts" && (
             <section className="configuration-panel">
               <div className="configuration-body">
                 <div className="tts-setup">

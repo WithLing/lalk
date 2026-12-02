@@ -184,3 +184,18 @@ describe("ConfigurationPage navigation", () => {
     expect(markup).toContain("正在进行的语音对话不会中断");
   });
 });
+
+
+it("opens realtime configuration without pipeline credentials", async () => {
+  const { ConfigurationPage } = await import("./ConfigurationPage");
+  const markup = renderToStaticMarkup(<ConfigurationPage
+    config={{...DEFAULT_CONFIG, mode: "realtime"}}
+    active={false} loading={false} loadError={null} requestError={null}
+    onBack={vi.fn()} onRetry={vi.fn()} onSave={vi.fn()}
+  />);
+  expect(markup).toContain("Realtime 服务");
+  expect(markup).toContain("代理地址（留空直连）");
+  expect(markup).toContain("补充提示词（可选）");
+  expect(markup).toContain("基础语音与工具协作规则始终保留");
+  expect(markup).not.toContain("aria-label=\"语音识别\"");
+});

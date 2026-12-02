@@ -36,6 +36,11 @@ const metricsSummary = (data: Record<string, unknown>) => {
 export function formatEvent(message: RuntimeEventMessage): string {
   const data = message.data;
   switch (message.type) {
+    case "realtime.update": return "Realtime 对话更新";
+    case "background.message": return `后台报告 · ${value(data, "content")}`;
+    case "worker.state": return `后台任务 · ${String((data.child as Record<string, unknown>)?.status ?? "")}`;
+    case "worker.event": return `Worker · ${String((data.event as Record<string, unknown>)?.kind ?? "")}`;
+    case "worker.error": return value(data, "message");
     case "audio.input_level":
       return "Microphone input level updated";
     case "runtime.state":

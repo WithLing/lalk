@@ -1,5 +1,6 @@
 import { formatEvent } from "./event-format";
 import type {
+  Worker,
   AssistantPart,
   ComponentStatus,
   ConnectionState,
@@ -25,6 +26,7 @@ export interface EventLogEntry {
 }
 
 export interface RuntimeState {
+  workers: Worker[];
   connection: ConnectionState;
   runtimeState: RuntimeStatus;
   stage: RuntimeStage;
@@ -43,6 +45,7 @@ export interface RuntimeState {
 }
 
 export const initialRuntimeState: RuntimeState = {
+  workers: [],
   connection: "connecting",
   runtimeState: "idle",
   stage: "idle",
@@ -304,6 +307,19 @@ function applyEvent(state: RuntimeState, event: RuntimeEventMessage): RuntimeSta
       break;
   }
 
+  let workers = state.workers;
+  if (event.type === "worker.state") {
+    const child = data.child as Worker;
+    workers = [...workers.filter((w) => w.task_id !== child.task_id), child];
+  } else if (event.type === "worker.event") {
+    workers = workers.map((w) => w.task_id === data.task_id
+      ? {...w, trace: [...w.trace, data.event as Worker["trace"][number]]} : w);
+  }
+  if (event.type === "realtime.update") {
+    turns = data.turns as Turn[];
+    liveTranscript = null;
+  }
+
   const log = shouldLog(event)
     ? {
         id: String(event.seq),
@@ -325,6 +341,7 @@ function applyEvent(state: RuntimeState, event: RuntimeEventMessage): RuntimeSta
     turns,
     error,
     proactiveOffer,
+    workers,
     clientError: null,
     logs: log === null ? state.logs : appendLog(state.logs, log),
   };
@@ -351,6 +368,7 @@ export function runtimeReducer(
         inputGate: action.snapshot.input_gate ?? null,
         liveTranscript: action.snapshot.live_transcript,
         turns: action.snapshot.turns,
+        workers: action.snapshot.workers ?? [],
         error: action.snapshot.error,
         proactiveOffer: action.snapshot.proactive_offer,
         clientError: null,
@@ -364,7 +382,7 @@ export function runtimeReducer(
     case "event":
       return applyEvent(state, action.event);
     case "conversation.new":
-      return { ...state, turns: [], liveTranscript: null };
+      return { ...state, turns: [], workers: [], liveTranscript: null };
     case "client.error":
       return { ...state, clientError: action.message };
     case "error.clear":
