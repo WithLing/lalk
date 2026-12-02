@@ -29,6 +29,12 @@ from ..observability import (
     VoiceObserver,
 )
 from ..observability._dispatcher import _EventDispatcher
+from ..prompts.pipeline import (
+    farewell_prompt,
+    followup_prompt,
+    opening_prompt,
+    proactive_prompt,
+)
 from ..tts import TTS
 from ..turn_detection import TurnAnalyzer
 from ..vad import VAD, AdaptiveInputLevelGate
@@ -41,40 +47,6 @@ from ._voice_input import (
 from .turn import _TurnFailure, _TurnRunner
 
 _Close = Callable[[], Awaitable[None]]
-
-
-def _opening_prompt() -> str:
-    return (
-        "Begin the conversation proactively according to the system instructions. "
-        "Do not mention this internal trigger or its implementation details."
-    )
-
-
-def _proactive_prompt(instruction: str) -> str:
-    return (
-        "The user explicitly accepted a proactive conversation request. "
-        "Begin the conversation naturally and follow the instruction below. "
-        "Do not mention this internal request or its implementation details.\n\n"
-        "Instruction:\n"
-        f"{instruction}"
-    )
-
-
-def _followup_prompt(attempt: int, maximum: int) -> str:
-    return (
-        "The user has not responded during the current listening period. "
-        "Briefly ask them a natural, context-aware question to re-engage them. "
-        f"This is attempt {attempt} of {maximum}. "
-        "Do not mention the timer or attempt count."
-    )
-
-
-def _farewell_prompt() -> str:
-    return (
-        "The user has not responded after the final follow-up. "
-        "Briefly and naturally end the conversation without asking another question. "
-        "Do not mention timers, attempts, or internal instructions."
-    )
 
 
 @dataclass(frozen=True, slots=True)
@@ -320,7 +292,7 @@ class VoiceSession:
 
         self._inputs.put_nowait(
             _TextInput(
-                _proactive_prompt(instruction),
+                proactive_prompt(instruction),
                 InputSource.PROACTIVE,
                 time.perf_counter(),
             )
@@ -331,7 +303,7 @@ class VoiceSession:
         awaiting_user_response = False
         if self._opening_enabled:
             state = await self._run_turn(
-                _opening_prompt(),
+                opening_prompt(),
                 source=InputSource.OPENING,
                 prompt_ready_at=time.perf_counter(),
             )
@@ -355,7 +327,7 @@ class VoiceSession:
                 if not exhausted:
                     followups += 1
                     await self._run_turn(
-                        _followup_prompt(followups, policy.max_followups),
+                        followup_prompt(followups, policy.max_followups),
                         source=InputSource.FOLLOWUP,
                         prompt_ready_at=time.perf_counter(),
                     )
@@ -363,7 +335,7 @@ class VoiceSession:
                 if policy.on_exhausted is InactivityAction.STOP:
                     return
                 state = await self._run_turn(
-                    _farewell_prompt(),
+                    farewell_prompt(),
                     source=InputSource.FOLLOWUP,
                     prompt_ready_at=time.perf_counter(),
                 )

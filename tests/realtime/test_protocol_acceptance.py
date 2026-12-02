@@ -139,7 +139,15 @@ async def test_wire_handshake_audio_tool_early_dispatch_and_reply_order(monkeypa
             },
         ):
             socket.input.put_nowait(event)
-        await eventually(lambda: session._retired == 1)
+        await eventually(
+            lambda: session._consumed == 1
+            and not session._active
+            and not session._playing_ids
+            and any(
+                isinstance(e, RealtimeResponseEvent) and e.text == "42"
+                for e in observer.events
+            )
+        )
         assert b"".join(c.data for c in audio.written) == output
         assert any(
             isinstance(e, TranscriptEvent) and e.text == "lookup 6"

@@ -213,3 +213,26 @@ async def test_remote_disconnect_is_fatal_and_ends_event_stream(monkeypatch):
     assert len(events) == 1 and events[0].kind == "error" and events[0].fatal
     await model.close()
     assert socket.closed
+
+
+@pytest.mark.parametrize("provider", ["qwen", "openai"])
+async def test_history_roles_append_without_requesting_reply(provider):
+    from lalk.realtime import HistoryMessage, OpenAIRealtime
+
+    model = (
+        QwenRealtime(api_key="test")
+        if provider == "qwen"
+        else OpenAIRealtime(api_key="test", model="test")
+    )
+    socket = Socket()
+    model._ws = socket
+    for role in ("user", "assistant", "system"):
+        await model.append_history(HistoryMessage(role, "previous"))
+    assert [m["item"]["role"] for m in socket.sent] == ["user", "assistant", "system"]
+    assert [m["item"]["content"][0]["type"] for m in socket.sent] == [
+        "input_text",
+        "output_text",
+        "input_text",
+    ]
+    assert all(m["type"] == "conversation.item.create" for m in socket.sent)
+    await model.close()

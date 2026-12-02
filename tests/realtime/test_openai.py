@@ -8,12 +8,10 @@ from contextlib import asynccontextmanager
 import pytest
 
 from lalk import RealtimeSession
-from lalk.agent import SubAgentTool
 from lalk.audio import AudioChunk, AudioFormat
 from lalk.realtime import BackgroundMessage, OpenAIRealtime, Tool, openai
 from tests.realtime.helpers import Audio, Observer, eventually
 from tests.realtime.test_qwen import Socket
-from tests.realtime.test_subagent import Runtime
 
 pytestmark = pytest.mark.asyncio
 
@@ -295,67 +293,6 @@ async def test_session_truncates_confirmed_playback_without_stopping_input(
             lambda: any(e["type"] == "input_audio_buffer.append" for e in socket.sent)
         )
         assert not any(e["type"] == "input_audio_buffer.clear" for e in socket.sent)
-
-
-async def test_worker_receipt_bidirectional_messages_and_final_report(monkeypatch):
-    runtime = Runtime()
-    async with running(monkeypatch, SubAgentTool(runtime)) as (session, socket, _, _):
-        socket.input.put_nowait(started("delegate"))
-        socket.input.put_nowait(
-            {
-                "type": "response.function_call_arguments.done",
-                "response_id": "delegate",
-                "call_id": "call",
-                "name": "sub_agent",
-                "arguments": json.dumps({"task": "which environment?"}),
-            }
-        )
-        await eventually(
-            lambda: any(e.get("item", {}).get("call_id") == "call" for e in socket.sent)
-        )
-        receipt = next(
-            e["item"] for e in socket.sent if e.get("item", {}).get("call_id") == "call"
-        )
-        task_id = json.loads(receipt["output"])["task_id"]
-        assert json.loads(receipt["output"])["status"] == "pending"
-        await eventually(
-            lambda: bool(runtime.streams) and runtime.streams[0].parent is not None
-        )
-        assert not runtime.streams[0].finish.is_set()
-        socket.input.put_nowait(done("delegate"))
-        await session.submit_text("use production")
-        await eventually(
-            lambda: any(
-                e.get("item", {}).get("content")
-                == [{"type": "input_text", "text": "use production"}]
-                for e in socket.sent
-            )
-        )
-        socket.input.put_nowait(started("steer"))
-        socket.input.put_nowait(
-            {
-                "type": "response.function_call_arguments.done",
-                "response_id": "steer",
-                "call_id": "steer-call",
-                "name": "send_message",
-                "arguments": json.dumps({"target": task_id, "message": "production"}),
-            }
-        )
-        await eventually(lambda: runtime.streams[0].steered == ["production"])
-        runtime.streams[0].finish.set()
-        socket.input.put_nowait(done("steer"))
-        await eventually(
-            lambda: any(
-                '"kind": "completed"'
-                in json.dumps(e, ensure_ascii=False).replace('\\"', '"')
-                for e in socket.sent
-            )
-        )
-        # Final worker report is a separate context message, never another call output.
-        assert (
-            len([e for e in socket.sent if e.get("item", {}).get("call_id") == "call"])
-            == 1
-        )
 
 
 async def test_unplayed_next_response_does_not_inherit_previous_playback(monkeypatch):

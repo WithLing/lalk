@@ -55,7 +55,7 @@ async def test_context_delivery_during_speech_and_user_response_subsumes_report(
         emit(model, "speech_stopped")
         emit(model, "response_started", response_id="user", context_seq=1)
         emit(model, "response_done", response_id="user", status="completed")
-        await eventually(lambda: session._retired == 1)
+        await eventually(lambda: session._consumed == 1)
         assert not model.requests
 
 
@@ -120,7 +120,7 @@ async def test_barge_in_keeps_input_and_worker_messages_with_slow_output():
         emit(model, "response_done", response_id="old", status="cancelled")
         emit(model, "audio", response_id="old", audio=chunk)
         emit(model, "response_done", response_id="new", status="completed")
-        await eventually(lambda: session._retired == 1)
+        await eventually(lambda: session._consumed == 1)
         assert not audio.written and not model.requests
 
 
@@ -314,21 +314,50 @@ async def test_interrupted_tool_reply_keeps_unreported_background_result():
         await eventually(lambda: len(model.requests) == 2)
         emit(model, "response_started", response_id="report", context_seq=2)
         emit(model, "response_done", response_id="report", status="completed")
-        await eventually(lambda: session._retired == 2)
+        await eventually(lambda: session._consumed == 2)
         assert not session._pending
         assert len(model.requests) == 2
 
 
-async def test_background_wake_survives_cancelled_reply_that_had_covered_it():
-    async with running() as (session, _, model, _):
-        background(session)
+@pytest.mark.parametrize("generation_done", [False, True])
+@pytest.mark.parametrize("voice_interrupt", [False, True])
+async def test_started_background_report_is_not_reannounced(
+    generation_done, voice_interrupt
+):
+    async with running() as (session, audio, model, _):
+        await session.post_background(
+            BackgroundMessage("weather", "run", "completed", "明天有雨", True)
+        )
         await eventually(lambda: len(model.requests) == 1)
+        audio.drain.clear()
         emit(model, "response_started", response_id="report", context_seq=1)
-        await eventually(lambda: session._active == "report")
-        await session.interrupt()
-        await eventually(lambda: model.cancelled == ["report"])
-        emit(model, "response_done", response_id="report", status="cancelled")
-        await eventually(lambda: len(model.requests) == 2)
+        emit(
+            model,
+            "audio",
+            response_id="report",
+            audio=AudioChunk(b"\0\0" * 240, model.output_format),
+        )
+        await eventually(lambda: bool(audio.written))
+        if generation_done:
+            emit(model, "response_done", response_id="report", status="completed")
+            await eventually(lambda: not session._active)
+        if voice_interrupt:
+            emit(model, "speech_started")
+        else:
+            await session.interrupt()
+        await eventually(lambda: audio.interrupted > 0 and not session._resetting)
+        if not generation_done:
+            emit(model, "response_done", response_id="report", status="cancelled")
+        if voice_interrupt:
+            emit(model, "speech_stopped")
+            emit(model, "response_started", response_id="user", context_seq=1)
+            emit(model, "response_done", response_id="user", status="completed")
+        await eventually(lambda: not session._active and not session._playing_ids)
+        await asyncio.sleep(0.02)
+        assert not session._pending and len(model.requests) == 1
+        # No deletion or re-injection of the original context message.
+        assert len(model.writes) == 1
+        assert model.writes[0][1].content == "明天有雨"
 
 
 async def test_late_interrupted_text_is_not_emitted_as_new_answer():
@@ -349,12 +378,18 @@ async def test_late_interrupted_text_is_not_emitted_as_new_answer():
         )
 
 
-async def test_consumed_text_delivery_notification_does_not_restore_wake():
+@pytest.mark.parametrize("source", ["text", "background"])
+async def test_consumed_delivery_notification_does_not_restore_wake(source):
     async with running() as (session, _, model, _):
         # The receive task can observe a server acknowledgment before the sender
         # resumes and queues its local delivery notification.
         model.gate.clear()
-        await session.submit_text("hello")
+        if source == "text":
+            await session.submit_text("hello")
+        else:
+            await session.post_background(
+                BackgroundMessage("t", "r", "message", "hello", True)
+            )
         await eventually(lambda: session._writes_pending == 1)
         emit(model, "response_started", response_id="r", context_seq=1)
         await eventually(lambda: session._active == "r")

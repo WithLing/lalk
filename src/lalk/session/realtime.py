@@ -12,7 +12,6 @@ import numpy as np
 import soxr
 from jsonschema import Draft202012Validator
 
-from ..agent.subagent import ROUTER_INSTRUCTIONS, SubAgentTool
 from ..audio import AudioChunk, AudioFormat, AudioIO
 from ..observability import (
     Component,
@@ -30,7 +29,13 @@ from ..observability import (
 )
 from ..observability._dispatcher import _EventDispatcher
 from ..observability.events import BackgroundTaskEvent, RealtimeResponseEvent
-from ..realtime import BackgroundMessage, RealtimeEvent, RealtimeModel, Tool
+from ..realtime import (
+    BackgroundMessage,
+    HistoryMessage,
+    RealtimeEvent,
+    RealtimeModel,
+    Tool,
+)
 
 
 class _Resampler:
@@ -77,7 +82,8 @@ class RealtimeSession:
         *,
         audio: AudioIO,
         model: RealtimeModel,
-        tools: Iterable[Tool | SubAgentTool] = (),
+        tools: Iterable[Tool] = (),
+        history: Iterable[HistoryMessage] = (),
         observers: Iterable[VoiceObserver] = (),
     ) -> None:
         _Resampler(audio.input_format, model.input_format)
@@ -85,19 +91,13 @@ class RealtimeSession:
         self._audio, self._model = audio, model
         self._session_id = uuid4().hex
         self._observers = _EventDispatcher(observers)
-        self._subagents: list[SubAgentTool] = []
+        self._history = tuple(history)
         self._tools: dict[str, Tool] = {}
-        for component in tools:
-            if isinstance(component, SubAgentTool):
-                self._subagents.append(component)
-                expanded = component.tools()
-            else:
-                expanded = (component,)
-            for tool in expanded:
-                if tool.name in self._tools:
-                    raise ValueError(f"Duplicate tool name: {tool.name}")
-                Draft202012Validator.check_schema(tool.parameters)
-                self._tools[tool.name] = tool
+        for tool in tools:
+            if tool.name in self._tools:
+                raise ValueError(f"Duplicate tool name: {tool.name}")
+            Draft202012Validator.check_schema(tool.parameters)
+            self._tools[tool.name] = tool
         self._queue: asyncio.Queue[tuple[str, Any]] = asyncio.Queue()
         self._outbox: asyncio.Queue[_Write] = asyncio.Queue()
         self._play_queue: asyncio.Queue[tuple[int, str, AudioChunk | None]] = (
@@ -115,6 +115,8 @@ class RealtimeSession:
         self._active = ""
         self._requested = ""
         self._request_sent = False
+        # A late, cancelled response must not consume inputs arriving after its request.
+        self._requested_through = 0
         self._cancel_requested = False
         self._playing = ""
         self._playing_ids: set[str] = set()
@@ -122,12 +124,10 @@ class RealtimeSession:
         self._resetting = False
         self._suppressed: set[str] = set()
         self._seen_calls: set[str] = set()
-        # Only background reports retain their wake intent across interruption.
-        self._pending: dict[int, bool] = {}
+        # One-shot wake intents, consumed when a response includes their context.
+        # Interruption stops speech; it does not re-arm an accepted wake.
+        self._pending: set[int] = set()
         self._consumed = 0
-        self._coverage: dict[str, int] = {}
-        self._successful: set[str] = set()
-        self._retired = 0
         self._writes_pending = 0
         self._turns: dict[str, int] = {}
         self._turn_id = 0
@@ -168,14 +168,9 @@ class RealtimeSession:
             SessionEvent(session_id=self.session_id, state=SessionState.STARTING)
         )
         try:
-            for component in self._subagents:
-                component.bind(
-                    lambda message: self._queue.put_nowait(("background", message))
-                )
-            await self._model.start(
-                tools=tuple(self._tools.values()),
-                instructions=ROUTER_INSTRUCTIONS if self._subagents else "",
-            )
+            await self._model.start(tools=tuple(self._tools.values()))
+            for message in self._history:
+                await self._model.append_history(message)
             await self._audio.start()
             self._ready = True
             self._spawn(self._receive())
@@ -209,7 +204,6 @@ class RealtimeSession:
             await asyncio.gather(*tasks, return_exceptions=True)
             # Always attempt every close, including after partial startup.
             results = await asyncio.gather(
-                *(component.close() for component in self._subagents),
                 self._audio.close(),
                 self._model.close(),
                 return_exceptions=True,
@@ -238,6 +232,18 @@ class RealtimeSession:
             raise RuntimeError("Session is not ready")
         if text.strip():
             self._queue.put_nowait(("text", text))
+
+    async def post_background(self, message: BackgroundMessage) -> None:
+        """Accept application data without treating it as a user interruption.
+
+        request_reply schedules a response when interaction allows it. Acceptance
+        does not acknowledge provider delivery or playback. Once a response includes
+        the message, its wake is consumed even if that response is interrupted.
+        Tasks belong to the app.
+        """
+        if not self._ready or self._closing:
+            raise RuntimeError("Session is not ready")
+        self._queue.put_nowait(("background", message))
 
     async def interrupt(self) -> None:
         if self._ready and not self._closing:
@@ -311,9 +317,7 @@ class RealtimeSession:
                     )
                 else:
                     seq = await self._model.append_background_message(command.value)
-                self._queue.put_nowait(
-                    ("delivered", (seq, command.reply, command.kind == "background"))
-                )
+                self._queue.put_nowait(("delivered", (seq, command.reply)))
 
     def _reply_when_idle(self) -> None:
         if (
@@ -328,6 +332,7 @@ class RealtimeSession:
         ):
             return
         self._requested = uuid4().hex  # Reserve before queueing/sending.
+        self._requested_through = max(self._pending)
         self._request_sent = False
         self._write(_Write("response", self._requested))
 
@@ -357,10 +362,10 @@ class RealtimeSession:
             if message.kind in ("message", "completed", "failed"):
                 self._write(_Write("background", message, message.request_reply))
         elif kind == "delivered":
-            seq, reply, retain = value
+            seq, reply = value
             self._writes_pending -= 1
-            if reply and seq > self._retired and (retain or seq > self._consumed):
-                self._pending[seq] = retain
+            if reply and seq > self._consumed:
+                self._pending.add(seq)
         elif kind == "tool_result":
             call_id, result = value
             self._write(_Write("tool", result, True, call_id))
@@ -372,14 +377,6 @@ class RealtimeSession:
             self._play_start_frames.pop(rid, None)
             if self._playing == rid:
                 self._playing = ""
-            if rid in self._successful:
-                self._retired = max(self._retired, self._coverage.pop(rid, 0))
-                self._pending = {
-                    seq: retain
-                    for seq, retain in self._pending.items()
-                    if seq > self._retired
-                }
-                self._successful.discard(rid)
             self._observers.emit(
                 PlaybackEvent(
                     session_id=self.session_id,
@@ -408,18 +405,18 @@ class RealtimeSession:
                 SpeechEvent(session_id=self.session_id, state=SpeechState.STOPPED)
             )
         elif kind == "response_started":
+            covered = event.context_seq
+            if self._speaking or self._cancel_requested:
+                covered = min(
+                    covered, self._requested_through if self._request_sent else 0
+                )
             self._active = rid
             self._requested = ""
             self._request_sent = False
             self._turn_id += 1
             self._turns[rid] = self._turn_id
-            self._coverage[rid] = event.context_seq
-            self._consumed = max(self._consumed, event.context_seq)
-            self._pending = {
-                seq: retain
-                for seq, retain in self._pending.items()
-                if retain or seq > self._consumed
-            }
+            self._consumed = max(self._consumed, covered)
+            self._pending = {seq for seq in self._pending if seq > self._consumed}
             if self._speaking or self._cancel_requested:
                 self._suppressed.add(rid)
                 if self._cancel_requested:
@@ -437,15 +434,11 @@ class RealtimeSession:
                 return
             self._active = ""
             if rid not in self._suppressed:
-                if event.status == "completed":
-                    self._successful.add(rid)
                 self._playing_ids.add(rid)
                 self._play_queue.put_nowait((self._epoch, rid, None))
                 # Even a text-only turn has a drain boundary.
                 if not self._playing:
                     self._playing = rid
-            else:
-                self._coverage.pop(rid, None)
             if event.status == "failed":
                 # No automatic retry loop on a failing generation.
                 raise RuntimeError(f"Realtime response failed: {event.error}")

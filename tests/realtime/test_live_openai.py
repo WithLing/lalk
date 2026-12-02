@@ -4,22 +4,17 @@ import asyncio
 import os
 import wave
 
-import bumblehive
 import pytest
-from bumblehive.providers import ModelProvider, ModelResponse, manager
 
 from lalk import RealtimeSession
-from lalk.agent import SubAgentTool
 from lalk.audio import AudioChunk
 from lalk.observability import (
-    BackgroundTaskEvent,
     ErrorEvent,
     RealtimeResponseEvent,
-    ToolCallStartedEvent,
 )
-from lalk.realtime import OpenAIRealtime, Tool
+from lalk.realtime import OpenAIRealtime
 from tests.realtime.helpers import Audio, Observer
-from tests.realtime.test_live_qwen import _live_wait, check_real_worker_round_trip
+from tests.realtime.test_live_qwen import _live_wait
 
 pytestmark = [
     pytest.mark.asyncio,
@@ -40,93 +35,6 @@ def live_model(**settings):
         ),
         **settings,
     )
-
-
-async def test_live_tools_and_worker_in_parallel(monkeypatch, tmp_path):
-    entered, release = asyncio.Event(), asyncio.Event()
-
-    class Provider(ModelProvider):
-        def __init__(self, **kwargs):
-            pass
-
-        async def generate(self, request):
-            entered.set()
-            await release.wait()
-            return ModelResponse(content="合成测试结论是青鸟731。")
-
-        async def generate_stream(self, request, *, callbacks=None):
-            return await self.generate(request)
-
-        async def close(self):
-            pass
-
-    async def lookup():
-        return {"number": "4826"}
-
-    monkeypatch.setattr(manager, "OpenAIChatCompletionsProvider", Provider)
-    async with bumblehive.from_config(
-        {
-            "provider": {"model": "synthetic", "api_key": "unused"},
-            "agent": {"tool_names": [], "skill_names": []},
-            "runtime": {"workspace": str(tmp_path)},
-        }
-    ) as runtime:
-        audio, observer = Audio(), Observer()
-        session = RealtimeSession(
-            audio=audio,
-            model=live_model(),
-            observers=[observer],
-            tools=[
-                SubAgentTool(runtime),
-                Tool(
-                    "lookup",
-                    "读取测试数字",
-                    {"type": "object", "properties": {}},
-                    lookup,
-                ),
-            ],
-        )
-        run = asyncio.create_task(session.run())
-
-        def heard(text):
-            return any(
-                isinstance(e, RealtimeResponseEvent) and text in e.text
-                for e in observer.events
-            )
-
-        try:
-            await _live_wait(run, observer.ready.is_set)
-            await session.submit_text("请立即调用 sub_agent，生成合成测试结论。")
-            await _live_wait(run, entered.is_set)
-            await _live_wait(
-                run,
-                lambda: (
-                    not session._active
-                    and not session._requested
-                    and not session._writes_pending
-                ),
-            )
-            await session.submit_text(
-                "让后台继续执行。现在请调用 lookup 并读出返回的数字。"
-            )
-            await _live_wait(run, lambda: heard("4826"))
-            assert not release.is_set()
-            release.set()
-            await _live_wait(run, lambda: heard("731"))
-            assert audio.written
-            assert any(
-                isinstance(e, BackgroundTaskEvent) and e.kind == "completed"
-                for e in observer.events
-            )
-            assert not any(
-                isinstance(e, ToolCallStartedEvent) and e.name == "send_message"
-                for e in observer.events
-            ), "A completed report does not need an acknowledgement to the worker"
-            assert not [e for e in observer.events if isinstance(e, ErrorEvent)]
-        finally:
-            release.set()
-            await session.stop()
-            await run
 
 
 @pytest.mark.parametrize("voice_barge_in", [False, True])
@@ -187,11 +95,3 @@ async def test_live_interruption_and_next_turn(voice_barge_in):
     finally:
         await session.stop()
         await run
-
-
-@pytest.mark.skipif(
-    os.getenv("LALK_LIVE_WORKER") != "1",
-    reason="Set LALK_LIVE_WORKER=1 and BUMBLEHIVE_* for a real worker provider",
-)
-async def test_live_real_worker_bidirectional_round_trip(tmp_path):
-    await check_real_worker_round_trip(tmp_path, live_model)

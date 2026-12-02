@@ -15,7 +15,7 @@ from bumblehive.protocols import Message, UserMessage
 from bumblehive.tools import ToolManager
 
 from ..audio import AudioChunk
-from .instructions import compose_voice_agent_instructions
+from ..prompts.pipeline import compose_voice_agent_instructions
 
 _DEFAULT_CONTEXT_WINDOW_TOKENS = 600_000
 

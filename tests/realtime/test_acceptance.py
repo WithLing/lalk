@@ -1,13 +1,11 @@
 """Cross-component acceptance cases from the realtime/subagent design."""
 
 import asyncio
-from dataclasses import replace
 
 import numpy as np
 import pytest
 
 from lalk import RealtimeSession
-from lalk.agent import SubAgentTool
 from lalk.audio import AudioChunk, AudioFormat
 from lalk.observability import (
     BackgroundTaskEvent,
@@ -20,7 +18,6 @@ from lalk.realtime import Tool
 from lalk.session.realtime import _Resampler
 from tests.realtime.helpers import Audio, Model, Observer, eventually
 from tests.realtime.test_session import background, emit, running
-from tests.realtime.test_subagent import Runtime
 
 pytestmark = pytest.mark.asyncio
 
@@ -172,7 +169,7 @@ async def test_output_resampler_discards_only_cancelled_tail_and_flushes_new_tur
         assert sum(c.frame_count for c in audio.written) == 4800
 
 
-async def test_late_playback_done_cannot_retire_new_response_or_trigger_reply():
+async def test_late_playback_done_cannot_finish_new_response_or_trigger_reply():
     async with running() as (session, audio, model, _):
         emit(model, "response_started", response_id="old")
         await eventually(lambda: session._active == "old")
@@ -191,10 +188,10 @@ async def test_late_playback_done_cannot_retire_new_response_or_trigger_reply():
         emit(model, "response_done", response_id="old", status="cancelled")
         await asyncio.sleep(0.01)
         assert session._active == "new" and "new" in session._playing_ids
-        assert session._retired == 0 and not model.requests
+        assert session._consumed == 1 and not model.requests
         emit(model, "response_done", response_id="new", status="completed")
         audio.drain.set()
-        await eventually(lambda: session._retired == 1)
+        await eventually(lambda: session._consumed == 1)
         assert not model.requests
 
 
@@ -233,7 +230,7 @@ async def test_busy_rejection_releases_reservation_and_user_turn_consumes_report
         assert session._pending and len(model.requests) == 1
         emit(model, "response_started", response_id="server-user", context_seq=1)
         emit(model, "response_done", response_id="server-user", status="completed")
-        await eventually(lambda: session._retired == 1)
+        await eventually(lambda: session._consumed == 1)
         assert not session._pending and not session._awaiting_user
         assert len(model.requests) == 1
 
@@ -275,107 +272,6 @@ async def test_fatal_reply_rejection_exits_without_retry_and_keeps_report_observ
     assert model.closed and audio.closed
 
 
-async def test_worker_receipt_deduplicates_dispatch_without_limiting_worker_lifetime():
-    class ShortSubmission(SubAgentTool):
-        def tools(self):
-            submit, send = super().tools()
-            return replace(submit, timeout_secs=0.01), send
-
-    runtime = Runtime()
-    component = ShortSubmission(runtime)
-    async with running(component) as (session, audio, model, observer):
-        emit(model, "response_started", response_id="delegate")
-        audio.drain.clear()
-        emit(
-            model,
-            "audio",
-            response_id="delegate",
-            audio=pcm(1, 240, model.output_format),
-        )
-        for _ in range(2):
-            emit(
-                model,
-                "tool_call",
-                response_id="delegate",
-                call_id="dispatch",
-                name="sub_agent",
-                arguments={"task": "A"},
-            )
-        await eventually(lambda: len(runtime.streams) == 1)
-        await eventually(lambda: any(k == "tool" for k, _ in model.writes))
-        receipt = next(data[1] for kind, data in model.writes if kind == "tool")
-        assert receipt["status"] == "pending" and receipt["task_id"] in component._tasks
-        await asyncio.sleep(0.03)
-        assert not runtime.streams[0].closed
-        assert not any(
-            isinstance(e, BackgroundTaskEvent) and e.kind == "completed"
-            for e in observer.events
-        )
-        emit(model, "speech_started")
-        audio.input.put_nowait(pcm(2, 320, audio.input_format))
-        await eventually(lambda: audio.interrupted == 1 and bool(model.audio))
-        assert not runtime.streams[0].closed
-        runtime.streams[0].finish.set()
-        await eventually(
-            lambda: any(
-                isinstance(e, BackgroundTaskEvent) and e.kind == "completed"
-                for e in observer.events
-            )
-        )
-        assert len(runtime.streams) == 1
-        assert len([data for kind, data in model.writes if kind == "tool"]) == 1
-        assert not model.requests  # still waiting for the user's voice turn
-
-
-async def test_session_stop_cancels_and_awaits_active_tools_workers_and_playback():
-    tool_started, tool_closed = asyncio.Event(), asyncio.Event()
-
-    async def slow():
-        tool_started.set()
-        try:
-            await asyncio.Future()
-        finally:
-            tool_closed.set()
-
-    runtime = Runtime()
-    component = SubAgentTool(runtime)
-    async with running(component, Tool("slow", "", {}, slow)) as (
-        session,
-        audio,
-        model,
-        observer,
-    ):
-        emit(model, "tool_call", call_id="tool", name="slow", arguments={})
-        emit(
-            model,
-            "tool_call",
-            call_id="worker",
-            name="sub_agent",
-            arguments={"task": "A"},
-        )
-        await asyncio.wait_for(tool_started.wait(), 1)
-        await eventually(lambda: len(runtime.streams) == 1)
-        stream = runtime.streams[0]
-        worker_runner = next(iter(component._tasks.values())).runner
-        audio.write_gate.clear()
-        emit(model, "response_started", response_id="r")
-        emit(model, "audio", response_id="r", audio=pcm(1, 240, model.output_format))
-        await eventually(lambda: bool(session._playing_ids))
-        await asyncio.wait_for(session.stop(), 2)
-        assert tool_closed.is_set() and stream.closed
-        assert worker_runner.done() and not component._tasks
-        assert not session._tasks and audio.closed and model.closed
-        assert runtime.tools.get_tool("send_message") is None
-        assert not any(
-            isinstance(e, BackgroundTaskEvent) and e.kind == "completed"
-            for e in observer.events
-        )
-    # Caller-owned runtime remains usable after the session has stopped.
-    replacement = SubAgentTool(runtime)
-    replacement.bind(lambda _: None)
-    await replacement.close()
-
-
 @pytest.mark.parametrize("startup_phase", ["model", "audio"])
 async def test_partial_startup_failure_closes_every_component_without_ready(
     startup_phase,
@@ -391,16 +287,11 @@ async def test_partial_startup_failure_closes_every_component_without_ready(
             raise RuntimeError("synthetic AEC unavailable")
 
     audio, model, observer = BrokenAudio(), BrokenModel(), Observer()
-    runtime = Runtime()
-    component = SubAgentTool(runtime)
-    session = RealtimeSession(
-        audio=audio, model=model, tools=[component], observers=[observer]
-    )
+    session = RealtimeSession(audio=audio, model=model, observers=[observer])
     with pytest.raises((ConnectionError, RuntimeError), match="synthetic"):
         await session.run()
     assert not observer.ready.is_set()
-    assert audio.closed and model.closed and component._closed
-    assert runtime.tools.get_tool("send_message") is None
+    assert audio.closed and model.closed
     assert [e.state for e in observer.events if isinstance(e, SessionEvent)] == [
         SessionState.STARTING,
         SessionState.STOPPING,
@@ -471,3 +362,33 @@ async def test_model_stream_end_closes_session_with_explicit_error():
         await asyncio.wait_for(run, 2)
     assert audio.closed and model.closed
     assert any(isinstance(e, ErrorEvent) and e.fatal for e in observer.events)
+
+
+async def test_new_text_survives_late_cancelled_previous_response():
+    class SlowRequest(Model):
+        def __init__(self):
+            super().__init__()
+            self.release = asyncio.Event()
+
+        async def request_response(self, *, request_id):
+            await super().request_response(request_id=request_id)
+            await self.release.wait()
+
+    model = SlowRequest()
+    async with running(model=model) as (session, _, _, _):
+        background(session, "previous task result")
+        await eventually(lambda: len(model.requests) == 1)
+        await session.submit_text("new task")
+        await eventually(lambda: session._cancel_requested)
+        model.release.set()
+        await eventually(lambda: len(model.writes) == 2)
+        # The provider acknowledges the new input before the old response arrives.
+        emit(model, "response_started", response_id="late", context_seq=2)
+        await eventually(lambda: model.cancelled == ["late"])
+        assert session._pending == {2}
+        emit(model, "response_done", response_id="late", status="cancelled")
+        await eventually(lambda: len(model.requests) == 2)
+        emit(model, "response_started", response_id="new", context_seq=2)
+        emit(model, "response_done", response_id="new", status="completed")
+        await eventually(lambda: not session._pending and not session._active)
+        assert len(model.requests) == 2

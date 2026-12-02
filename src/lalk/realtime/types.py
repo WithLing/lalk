@@ -2,7 +2,7 @@
 
 from collections.abc import Awaitable, Callable, Mapping
 from dataclasses import dataclass
-from typing import Any
+from typing import Any, Literal
 
 from ..audio import AudioChunk
 
@@ -56,3 +56,15 @@ class RealtimeEvent:
     status: str = ""
     error: str = ""
     fatal: bool = False
+
+
+@dataclass(frozen=True, slots=True)
+class HistoryMessage:
+    """Text context restored before audio starts; never triggers a reply."""
+
+    role: Literal["user", "assistant", "system"]
+    content: str
+
+    def __post_init__(self) -> None:
+        if self.role not in ("user", "assistant", "system"):
+            raise ValueError("Unsupported history role")

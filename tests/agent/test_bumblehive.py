@@ -102,13 +102,13 @@ async def test_context_manager_starts_and_closes_runtime(runtime: _FakeRuntime) 
     assert runtime.close_calls == 1
 
 
-async def test_voice_instructions_exempt_terminal_session_tool_from_preamble() -> None:
+async def test_voice_instructions_respect_registered_tool_contracts() -> None:
     assert "use only one minimal, natural bridge" in VOICE_AGENT_INSTRUCTIONS
-    assert "overrides any general tool-preamble requirement" in (
+    assert "override general tool-preamble requirements" in (
         VOICE_AGENT_INSTRUCTIONS
     )
-    assert "end_voice_session is the terminal exception" in VOICE_AGENT_INSTRUCTIONS
-    assert "without any spoken preamble" in VOICE_AGENT_INSTRUCTIONS
+    assert "end_voice_session" not in VOICE_AGENT_INSTRUCTIONS
+    assert "tools that require no spoken preamble" in VOICE_AGENT_INSTRUCTIONS
 
 
 async def test_uses_voice_instructions_when_agent_instructions_are_blank(
@@ -151,7 +151,7 @@ async def test_composes_custom_role_with_voice_runtime_instructions(
     assert "Role instructions:\nAlways answer in Cantonese." in instructions
     assert "<role_instructions>" not in instructions
     assert "Runtime integrity:" in instructions
-    assert "end_voice_session is the terminal exception" in instructions
+    assert "Follow each tool's interaction contract" in instructions
     assert "For all other conflicts, follow the role instructions." in instructions
 
 
@@ -246,13 +246,10 @@ async def test_audio_request_contains_original_pcm_and_custom_role(
 
     instructions = config["agent"]["instructions"]
     assert instructions.count("Audio understanding:") == 1
-    assert instructions.index("Runtime integrity:") < instructions.index(
-        "Audio understanding:"
-    ) < instructions.index("Speech interface:")
+    assert "Runtime integrity:" in instructions
+    assert "Speech interface:" in instructions
     assert instructions.count("Always answer in Cantonese.") == 1
-    assert "If custom role instructions are provided, follow their requirements." in (
-        instructions
-    )
+    assert "do not invent audio cues for text-only messages" in instructions
     assert "Audio understanding:" not in (configs[0].agent.instructions or "")
 
     # Text turns in the enabled session retain the rules, without stale audio.
