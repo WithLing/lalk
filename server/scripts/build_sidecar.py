@@ -35,7 +35,7 @@ def _copy_metadata_args(*distributions: str) -> list[str]:
 def _deduplicate_sherpa_onnx_runtime(output: Path, binary_name: str) -> None:
     """Keep the sherpa ONNX Runtime only at the rpath used by its binaries."""
 
-    internal = output / binary_name / "_internal"
+    internal = (output / binary_name / "_internal").resolve()
     root_runtimes = tuple(internal.glob("libonnxruntime.*.dylib"))
     if len(root_runtimes) != 1:
         raise RuntimeError(
@@ -124,6 +124,10 @@ def main() -> None:
         "uvicorn",
         "--collect-submodules",
         "websockets",
+        "--collect-submodules",
+        "python_socks",
+        "--collect-data",
+        "jsonschema_specifications",
         "--add-data",
         (
             f"{PROJECT_ROOT / 'src/lalk/vad/data'}"

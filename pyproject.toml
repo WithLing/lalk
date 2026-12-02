@@ -48,6 +48,7 @@ dependencies = [
 proxy = ["python-socks>=2,<4"]
 build = [
     "pyinstaller==6.21.0",
+    "python-socks>=2,<4",
 ]
 server = [
     "fastapi>=0.115,<1.0",
