@@ -1,0 +1,298 @@
+"""Real Bumblehive sessions with a deterministic provider, no cloud or microphone."""
+
+import asyncio
+
+import pytest
+from bumblehive.protocols import ToolCall
+from bumblehive.providers import ModelProvider, ModelResponse, manager
+from lalk_server.subagents import SubagentSessions
+
+from lalk import RealtimeSession
+from lalk.realtime import BackgroundMessage, HistoryMessage
+from tests.realtime.helpers import Audio, Model, Observer, eventually
+
+pytestmark = pytest.mark.asyncio
+
+
+def configuration(tmp_path):
+    return {
+        "provider": {"model": "synthetic", "api_key": "unused"},
+        "agent": {"tool_names": [], "skill_names": []},
+        "runtime": {"workspace": str(tmp_path)},
+    }
+
+
+async def test_parallel_steer_parent_message_trace_and_persistent_continuation(
+    monkeypatch, tmp_path
+):
+    entered, release = asyncio.Event(), asyncio.Event()
+    calls = []
+
+    class Provider(ModelProvider):
+        def __init__(self, **kwargs):
+            pass
+
+        async def generate(self, request):
+            calls.append(request.messages)
+            text = str(request.messages)
+            if "worker-question" not in text:
+                entered.set()
+                await release.wait()
+                return ModelResponse(
+                    content="",
+                    finish_reason="tool_calls",
+                    tool_calls=[
+                        ToolCall(
+                            "question",
+                            "send_message",
+                            {
+                                "target": "parent",
+                                "message": "worker-question",
+                                "request_reply": True,
+                            },
+                        )
+                    ],
+                )
+            return ModelResponse(
+                content="result " + ("Android" if "Android" in text else "beta")
+            )
+
+        async def generate_stream(self, request, *, callbacks=None):
+            return await self.generate(request)
+
+        async def close(self):
+            pass
+
+    monkeypatch.setattr(manager, "OpenAIChatCompletionsProvider", Provider)
+    events, reports = [], []
+
+    async def deliver(parent, message):
+        reports.append((parent, message))
+        return True
+
+    service = SubagentSessions(tmp_path / "children", events.append, deliver)
+    await service.configure(configuration(tmp_path))
+    try:
+        a = (await service.submit("parent", "A", "alpha"))["task_id"]
+        b = (await service.submit("parent", "B", "beta"))["task_id"]
+        await asyncio.wait_for(entered.wait(), 2)
+        await service.send("parent", a, "Android")
+        release.set()
+        await eventually(lambda: not service.busy)
+        assert service.children[a].result == "result Android"
+        assert service.children[b].result == "result beta"
+        assert any(m.request_reply and m.kind == "message" for _, m in reports)
+        assert any(
+            e["type"] == "worker.event" and e["event"]["kind"] == "tool.call.started"
+            for e in events
+        )
+        assert "Android" in str(await service.history("parent", a))
+        with pytest.raises(ValueError, match="Unknown"):
+            await service.send("another-parent", a, "bad")
+    finally:
+        await service.close()
+    restored = SubagentSessions(tmp_path / "children", events.append, deliver)
+    await restored.configure(configuration(tmp_path))
+    try:
+        await restored.send("parent", a, "continue")
+        await eventually(lambda: not restored.busy)
+        history = str(await restored.history("parent", a))
+        assert "Android" in history and "continue" in history
+        assert restored.children[a].result == "result Android"
+    finally:
+        await restored.close()
+
+
+async def test_voice_close_does_not_cancel_worker_and_report_survives_restart(
+    monkeypatch, tmp_path
+):
+    entered, release = asyncio.Event(), asyncio.Event()
+
+    class Provider(ModelProvider):
+        def __init__(self, **kwargs):
+            pass
+
+        async def generate(self, request):
+            entered.set()
+            await release.wait()
+            return ModelResponse(content="saved-result")
+
+        async def generate_stream(self, request, *, callbacks=None):
+            return await self.generate(request)
+
+        async def close(self):
+            pass
+
+    monkeypatch.setattr(manager, "OpenAIChatCompletionsProvider", Provider)
+    session = None
+
+    async def deliver(parent, message):
+        try:
+            await session.post_background(message)
+            return True
+        except RuntimeError:
+            return False
+
+    service = SubagentSessions(tmp_path / "children", lambda _: None, deliver)
+    await service.configure(configuration(tmp_path))
+    audio, model, observer = Audio(), Model(), Observer()
+    session = RealtimeSession(
+        audio=audio, model=model, tools=service.tools("parent"), observers=[observer]
+    )
+    task = asyncio.create_task(session.run())
+    await observer.ready.wait()
+    child = (await service.submit("parent", "task", "slow"))["task_id"]
+    await entered.wait()
+    await session.stop()
+    await task
+    assert service.busy
+    release.set()
+    await eventually(lambda: not service.busy)
+    assert service.children[child].status == "completed" and len(service.reports) == 1
+    await service.close()
+    restored = SubagentSessions(tmp_path / "children", lambda _: None, deliver)
+    session = RealtimeSession(
+        audio=Audio(), model=Model(), observers=[observer := Observer()]
+    )
+    task = asyncio.create_task(session.run())
+    await observer.ready.wait()
+    await restored.flush("parent")
+    await eventually(
+        lambda: any(kind == "background" for kind, _ in session._model.writes)
+    )
+    assert not restored.reports
+    await session.stop()
+    await task
+    await restored.close()
+
+
+async def test_history_initialization_is_silent_and_background_uses_public_entry():
+    class HistoryModel(Model):
+        async def append_history(self, message):
+            return await self._append("history", message)
+
+    model, observer = HistoryModel(), Observer()
+    session = RealtimeSession(
+        audio=Audio(),
+        model=model,
+        observers=[observer],
+        history=[HistoryMessage("user", "previous")],
+    )
+    with pytest.raises(RuntimeError, match="not ready"):
+        await session.post_background(BackgroundMessage("t", "r", "message", "early"))
+    task = asyncio.create_task(session.run())
+    await observer.ready.wait()
+    assert model.writes[0][0] == "history" and not model.requests
+    await session.post_background(BackgroundMessage("t", "r", "message", "progress"))
+    await eventually(lambda: len(model.writes) == 2)
+    assert not model.requests
+    await session.post_background(
+        BackgroundMessage("t", "r", "completed", "done", True)
+    )
+    await eventually(lambda: len(model.requests) == 1)
+    await session.stop()
+    await task
+
+
+async def test_immediate_cancel_and_restart_do_not_reexecute(tmp_path):
+    import json
+    from unittest.mock import AsyncMock
+
+    from lalk_server.subagents import Child
+
+    async def deliver(parent, message):
+        return False
+
+    service = SubagentSessions(tmp_path, lambda _: None, deliver)
+    service._runtime = AsyncMock()
+    receipt = await service.submit("parent", "cancel now", "task")
+    await service.cancel("parent", receipt["task_id"])
+    assert service.children[receipt["task_id"]].status == "cancelled"
+    service._runtime.stream.assert_not_called()
+    service.children["old"] = Child("old", "parent", "interrupted run", "running")
+    await service._save()
+    await service.close()
+    restored = SubagentSessions(tmp_path, lambda _: None, deliver)
+    assert restored.children["old"].status == "interrupted"
+    assert not restored.busy and not restored._executions
+    assert json.loads((tmp_path / "tasks.json").read_text())["children"]
+
+
+async def test_router_reuses_read_tools_and_worker_can_write(monkeypatch, tmp_path):
+    class Provider(ModelProvider):
+        def __init__(self, **kwargs):
+            pass
+
+        async def generate(self, request):
+            if not any(m.get("role") == "tool" for m in request.messages):
+                return ModelResponse(
+                    content="",
+                    finish_reason="tool_calls",
+                    tool_calls=[
+                        ToolCall(
+                            "write",
+                            "write_file",
+                            {
+                                "path": "worker-output.txt",
+                                "content": "worker wrote this",
+                            },
+                        )
+                    ],
+                )
+            return ModelResponse(content="file written")
+
+        async def generate_stream(self, request, *, callbacks=None):
+            return await self.generate(request)
+
+        async def close(self):
+            pass
+
+    monkeypatch.setattr(manager, "OpenAIChatCompletionsProvider", Provider)
+
+    async def deliver(parent, message):
+        return True
+
+    service = SubagentSessions(tmp_path / "children", lambda _: None, deliver)
+    cfg = configuration(tmp_path)
+    cfg["agent"].pop("tool_names")
+    await service.configure(cfg)
+    try:
+        tools = {t.name: t for t in service.tools("parent")}
+        assert set(tools) == {
+            "sub_agent",
+            "send_message",
+            "read_file",
+            "list_dir",
+            "find_files",
+            "grep",
+        }
+        source = service._runtime.tools.get_tool("read_file")
+        assert tools["read_file"].parameters == source.parameters
+        assert tools["read_file"].description == source.description
+        (tmp_path / "input.txt").write_text("router can read this")
+        assert "router can read this" in str(
+            await tools["read_file"].handler(path="input.txt")
+        )
+        assert "input.txt" in str(await tools["list_dir"].handler(path="."))
+        with pytest.raises(RuntimeError):
+            await tools["read_file"].handler(unexpected=True)
+        task = (await tools["sub_agent"].handler(title="write", task="write a file"))[
+            "task_id"
+        ]
+        await eventually(lambda: not service.busy)
+        assert service.children[task].status == "completed"
+        assert (tmp_path / "worker-output.txt").read_text() == "worker wrote this"
+        assert any(
+            e["kind"] == "tool.call.finished" for e in service.children[task].trace
+        )
+        assert "write_file" in str(await service.history("parent", task))
+        await service.configure(
+            {**cfg, "agent": {"tool_names": ["list_dir"], "skill_names": []}}
+        )
+        assert {t.name for t in service.tools("parent")} == {
+            "sub_agent",
+            "send_message",
+            "list_dir",
+        }
+    finally:
+        await service.close()

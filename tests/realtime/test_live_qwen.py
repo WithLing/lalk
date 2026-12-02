@@ -213,3 +213,92 @@ async def test_live_qwen_voice_barge_in_keeps_next_turn():
     finally:
         await session.stop()
         await task
+
+
+@pytest.mark.skipif(
+    os.getenv("LALK_LIVE_WORKER") != "1",
+    reason="Set LALK_LIVE_WORKER=1 and BUMBLEHIVE_* for a real worker provider",
+)
+async def test_live_real_worker_reads_file_and_continues_same_task(tmp_path):
+    await check_real_worker_round_trip(tmp_path, _live_model)
+
+
+async def check_real_worker_round_trip(tmp_path, model_factory):
+    import json
+
+    from lalk_server.realtime_prompts import build_realtime_instructions
+    from lalk_server.subagents import SubagentSessions
+
+    from lalk.observability import RealtimeResponseEvent
+    from lalk.realtime import HistoryMessage
+
+    reports = []
+    session = None
+
+    async def deliver(parent, message):
+        reports.append(message)
+        await session.post_background(message)
+        return True
+
+    service = SubagentSessions(tmp_path / "children", lambda _: None, deliver)
+    await service.configure(
+        {
+            "provider": {
+                "model": os.environ["BUMBLEHIVE_MODEL"],
+                "api_key": os.environ["BUMBLEHIVE_API_KEY"],
+                "base_url": os.environ["BUMBLEHIVE_BASE_URL"],
+            },
+            "agent": {"tool_names": ["read_file", "list_dir"], "skill_names": []},
+            "runtime": {"workspace": str(tmp_path)},
+        }
+    )
+    (tmp_path / "README.md").write_text("Synthetic project identifier: sea952")
+    audio, observer = Audio(), Observer()
+    session = RealtimeSession(
+        audio=audio,
+        model=model_factory(instructions=build_realtime_instructions()),
+        tools=service.tools("parent"),
+        history=[
+            HistoryMessage("user", "记住我们之前约定的校验码是 184。"),
+            HistoryMessage("assistant", "记住了，校验码 184。"),
+        ],
+        observers=[observer],
+    )
+    task = asyncio.create_task(session.run())
+    try:
+        await _live_wait(task, observer.ready.is_set)
+        await session.submit_text("我们之前约定的校验码是多少？只说数字。")
+        await _live_wait(
+            task,
+            lambda: any(
+                isinstance(e, RealtimeResponseEvent) and "184" in e.text
+                for e in observer.events
+            ),
+        )
+        await _live_wait(task, lambda: not session._active and not session._playing_ids)
+        await session.submit_text(
+            "请用 sub_agent 读取当前工作目录 README.md 并报告项目代号。"
+        )
+        await _live_wait(task, lambda: any(m.kind == "completed" for m in reports), 90)
+        assert "952" in reports[-1].content
+        child = reports[-1].task_id
+        await _live_wait(
+            task,
+            lambda: any(
+                isinstance(e, RealtimeResponseEvent) and "952" in e.text
+                for e in observer.events
+            ),
+        )
+        await session.submit_text(
+            f"请通过 send_message 给任务 {child} 追加要求："
+            "根据刚读到的内容，仅回答项目代号。"
+        )
+        await _live_wait(
+            task, lambda: len([m for m in reports if m.kind == "completed"]) >= 2, 90
+        )
+        assert len(service.children) == 1
+        assert "952" in json.dumps(await service.history("parent", child))
+    finally:
+        await session.stop()
+        await task
+        await service.close()

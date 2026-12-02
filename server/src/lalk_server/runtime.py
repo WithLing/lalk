@@ -1,14 +1,21 @@
 """Single-session Lalk runtime."""
 
 import asyncio
+import json
 from collections.abc import Callable
 from dataclasses import replace
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
+from typing import Literal, cast
 
 import bumblehive
 
-from lalk import ConversationInactivityPolicy, InactivityAction, VoiceSession
+from lalk import (
+    ConversationInactivityPolicy,
+    InactivityAction,
+    RealtimeSession,
+    VoiceSession,
+)
 from lalk.agent import BumblehiveAgent
 from lalk.asr import QwenAudioASR, VolcengineASR
 from lalk.audio import LocalAudio
@@ -16,10 +23,20 @@ from lalk.audio.filters import RNNoiseFilter
 from lalk.observability import (
     ErrorEvent,
     MetricsEvent,
+    PlaybackEvent,
     SessionEvent,
     SessionState,
+    ToolCallFinishedEvent,
+    TranscriptEvent,
     VoiceEvent,
     VoiceObserver,
+)
+from lalk.observability.events import BackgroundTaskEvent, RealtimeResponseEvent
+from lalk.realtime import (
+    BackgroundMessage,
+    HistoryMessage,
+    OpenAIRealtime,
+    QwenRealtime,
 )
 from lalk.tts import TTS, QwenAudioTTS, VolcengineTTS
 from lalk.turn_detection import SmartTurnV3
@@ -34,6 +51,8 @@ from .proactive import (
     register_proactive_tools,
 )
 from .protocol import RuntimeView
+from .realtime_prompts import build_realtime_instructions
+from .subagents import SubagentSessions
 
 SessionBuilder = Callable[
     [AppConfig, VoiceObserver, bumblehive.MessageHistory, ProactiveService],
@@ -51,6 +70,7 @@ class CommandError(Exception):
 
 def build_tts(config: AppConfig) -> TTS:
     """Construct the selected speech synthesis provider."""
+    assert config.tts is not None
     if config.tts.provider == "qwen_audio":
         settings = config.tts.settings
         return QwenAudioTTS(
@@ -76,6 +96,7 @@ def build_session(
 ) -> VoiceSession:
     """Construct the concrete Lalk session described by the config."""
 
+    assert config.asr is not None
     tts = build_tts(config)
     audio_config = config.audio
     vad_config = config.vad
@@ -137,9 +158,7 @@ def build_session(
         incomplete_turn_timeout_seconds=(
             turn_detection_config.incomplete_timeout_ms / 1_000
         ),
-        backchannel_filter_enabled=(
-            interruption_config.backchannel_filter_enabled
-        ),
+        backchannel_filter_enabled=(interruption_config.backchannel_filter_enabled),
         backchannel_phrases=interruption_config.backchannel_phrases,
         asr=asr,
         agent=agent,
@@ -176,15 +195,19 @@ def register_session_tools(
     @agent.tools.tool(
         name="end_voice_session",
         description=(
-            "用于结束当前语音会话。以下任一情况满足时必须调用："
-            "（1）用户明确要求停止继续说话、关闭语音或结束当前会话；"
-            "（2）当前 Agent 指令定义了明确的会话目标和完成条件，且这些"
-            "条件已经得到确认，必要的确认、总结或下一步说明也已经完成。"
-            "若用户意图仍然模糊、目标只完成一部分、仍有必要信息或问题未处理，"
-            "或者用户只是打断当前回答并继续交流，则不要调用。这是终止型工具："
-            "调用前不要输出承接语、确认语或结束语，直接调用工具。工具成功后只"
-            "回复一句符合当前场景的简短自然结束语，不再提问、重复告别或开启"
-            "新内容。当前回复播放完成后关闭语音，但不会退出桌面应用或影响后台提醒。"
+            "End the current voice session. You must call this tool when either "
+            "(1) the user explicitly asks to stop speaking, disable voice, or end "
+            "the session; or (2) the agent instructions define a session goal and "
+            "completion criteria that have been confirmed, and all necessary "
+            "confirmation, summary, or next-step guidance is complete. "
+            "Do not call it when intent is unclear, the goal is only partially "
+            "complete, necessary information or questions remain unresolved, or "
+            "the user merely interrupts an answer to continue the conversation. "
+            "This is a terminal tool: call it directly without any spoken preamble, "
+            "acknowledgement, or farewell. After success, give exactly one short, "
+            "natural closing sentence. Do not ask more questions, repeat farewells, "
+            "or introduce new topics. Voice closes after this reply finishes "
+            "playing; the desktop application and background reminders remain active."
         ),
     )
     async def end_voice_session() -> dict[str, bool]:
@@ -215,7 +238,7 @@ class RuntimeController:
         self._default_workspace = config_path.parent / "workspace"
         self._session_builder = session_builder
         self._lock = asyncio.Lock()
-        self._session: VoiceSession | None = None
+        self._session: VoiceSession | RealtimeSession | None = None
         self._session_task: asyncio.Task[None] | None = None
         self._config: AppConfig | None = None
         self._config_error: str | None = None
@@ -236,6 +259,12 @@ class RuntimeController:
             )
             turns = stored_history.turns
 
+        self._realtime_messages = (
+            stored_history.realtime_messages if stored_history else []
+        )
+        self._history_lock = asyncio.Lock()
+        self._realtime_response_text: dict[str, str] = {}
+        self._realtime_turn_messages: dict[int, dict[str, str]] = {}
         state = "idle" if self._config is not None else "unconfigured"
         self.view = RuntimeView(state, turns=turns)
         self.proactive = ProactiveService(
@@ -243,6 +272,18 @@ class RuntimeController:
             self.view.set_proactive_offer,
         )
         self._session_ready = asyncio.Event()
+        self.subagents = SubagentSessions(
+            config_path.parent / "workers",
+            self.view.worker_event,
+            self._deliver_report,
+        )
+        self.view.workers = self.subagents.snapshot(
+            self._message_history.conversation_id
+        )
+
+    @property
+    def conversation_id(self) -> str:
+        return self._message_history.conversation_id
 
     async def start_background(self) -> None:
         """Start services that must outlive individual voice sessions."""
@@ -254,6 +295,7 @@ class RuntimeController:
 
         await self.proactive.close()
         await self.stop()
+        await self.subagents.close()
 
     def config_response(self) -> dict[str, object]:
         return {
@@ -267,10 +309,10 @@ class RuntimeController:
 
     async def update_config(self, incoming: AppConfig) -> dict[str, object]:
         async with self._lock:
-            if self._session_task is not None:
+            if self._session_task is not None or self.subagents.busy:
                 raise CommandError(
                     "session_active",
-                    "Configuration cannot change while the session is active",
+                    "Configuration cannot change while voice or workers are active",
                 )
             await save_config(self._config_path, incoming)
             self._config = incoming
@@ -297,12 +339,17 @@ class RuntimeController:
                     session_config = session_config.model_copy(
                         update={"opening_enabled": False}
                     )
-                session = self._session_builder(
-                    session_config,
-                    self,
-                    self._message_history,
-                    self.proactive,
-                )
+                self.view.realtime_mode = session_config.mode == "realtime"
+                if session_config.mode == "realtime":
+                    await self.subagents.configure(session_config.bumblehive)
+                    session = self._build_realtime(session_config)
+                else:
+                    session = self._session_builder(
+                        session_config,
+                        self,
+                        self._message_history,
+                        self.proactive,
+                    )
             except Exception as error:
                 self.view.set_runtime_state(
                     "failed",
@@ -348,9 +395,76 @@ class RuntimeController:
     async def on_event(self, event: VoiceEvent) -> None:
         """Update the desktop projection and persist completed turn state."""
 
+        late_turn = self.view.pending_realtime_transcript
         self.view.on_event(event)
+        if self._config and self._config.mode == "realtime":
+            if isinstance(event, SessionEvent) and event.state is SessionState.STARTING:
+                self._realtime_response_text.clear()
+                self._realtime_turn_messages.clear()
+            elif isinstance(event, TranscriptEvent) and event.is_final:
+                message = {"role": "user", "content": event.text}
+                answer = self._realtime_turn_messages.get(late_turn)
+                if answer is not None:
+                    self._realtime_messages.insert(
+                        next(
+                            i
+                            for i, m in enumerate(self._realtime_messages)
+                            if m is answer
+                        ),
+                        message,
+                    )
+                else:
+                    self._realtime_messages.append(message)
+            elif isinstance(event, ToolCallFinishedEvent):
+                # Live delivery uses the native function result. Preserve a textual
+                # execution record here for a fresh connection's history.
+                self._realtime_messages.append(
+                    {
+                        "role": "user",
+                        "content": "[Background task data]\n"
+                        + json.dumps(
+                            {
+                                "kind": "tool_execution",
+                                "call_id": event.call_id,
+                                "name": event.name,
+                                "succeeded": event.succeeded,
+                                "result": event.result,
+                            },
+                            ensure_ascii=False,
+                        ),
+                    }
+                )
+            elif isinstance(event, RealtimeResponseEvent) and event.kind == "text":
+                previous = self._realtime_response_text.get(event.response_id, "")
+                self._realtime_response_text[event.response_id] = previous + event.text
+            elif isinstance(event, RealtimeResponseEvent) and event.kind == "done":
+                text = self._realtime_response_text.pop(event.response_id, "")
+                if text:
+                    message = {"role": "assistant", "content": text}
+                    self._realtime_messages.append(message)
+                    self._realtime_turn_messages[self.view.realtime_turn_id] = message
         if isinstance(event, SessionEvent) and event.state is SessionState.READY:
             self._session_ready.set()
+            await self.subagents.flush(self._message_history.conversation_id)
+        if (
+            isinstance(
+                event,
+                (
+                    SessionEvent,
+                    RealtimeResponseEvent,
+                    BackgroundTaskEvent,
+                    ToolCallFinishedEvent,
+                    TranscriptEvent,
+                    PlaybackEvent,
+                ),
+            )
+            and self._config
+            and self._config.mode == "realtime"
+            and not (
+                isinstance(event, PlaybackEvent) and event.state.value == "progress"
+            )
+        ):
+            await self._save_history()
         if isinstance(event, MetricsEvent) or (
             isinstance(event, ErrorEvent) and event.turn_id is not None
         ):
@@ -360,20 +474,34 @@ class RuntimeController:
         """End voice activity and replace the current conversation."""
 
         await self.stop()
+        await self.subagents.cancel(self._message_history.conversation_id)
         async with self._lock:
+            self._realtime_messages = []
+            self.view.workers = []
             self._message_history = bumblehive.MessageHistory()
             self.view.new_conversation()
             await self._save_history()
             return self._message_history.conversation_id
 
-    def interrupt(self) -> bool:
+    async def interrupt(self) -> bool:
         session = self._running_session()
+        if isinstance(session, RealtimeSession):
+            await session.interrupt()
+            return True
         return session.interrupt()
 
-    def submit_text(self, text: str) -> None:
+    async def submit_text(self, text: str) -> None:
         session = self._running_session()
         try:
-            session.submit_text(text)
+            if isinstance(session, RealtimeSession):
+                if not text.strip():
+                    raise ValueError("Text must not be blank")
+                await session.submit_text(text)
+                self.view.realtime_input(text, "text")
+                self._realtime_messages.append({"role": "user", "content": text})
+                await self._save_history()
+            else:
+                session.submit_text(text)
         except asyncio.QueueFull as error:
             raise CommandError(
                 "input_busy",
@@ -387,6 +515,8 @@ class RuntimeController:
     async def answer_proactive(self, request_id: str) -> str:
         """Accept an offer and start its hidden agent-initiated turn."""
 
+        if self._config and self._config.mode == "realtime":
+            raise CommandError("unsupported_mode", "主动来电暂仅支持管道模式")
         try:
             request = await self.proactive.get_offered(request_id)
         except (ProactiveNotFoundError, ProactiveStateError) as error:
@@ -409,6 +539,7 @@ class RuntimeController:
 
         session = self._running_session()
         try:
+            assert not isinstance(session, RealtimeSession)
             session.submit_proactive(request.instruction)
         except asyncio.QueueFull as error:
             raise CommandError(
@@ -445,7 +576,7 @@ class RuntimeController:
         except (ProactiveNotFoundError, ProactiveStateError) as error:
             raise CommandError("proactive_stale", str(error)) from error
 
-    async def _run_session(self, session: VoiceSession) -> None:
+    async def _run_session(self, session: VoiceSession | RealtimeSession) -> None:
         try:
             await session.run()
         except asyncio.CancelledError:
@@ -457,6 +588,7 @@ class RuntimeController:
                     error={"type": type(error).__name__, "message": str(error)},
                 )
         finally:
+            await self._save_history()
             async with self._lock:
                 if self._session is session:
                     self._session = None
@@ -465,7 +597,7 @@ class RuntimeController:
                     if self.view.runtime_state != "failed":
                         self.view.set_runtime_state("idle")
 
-    def _running_session(self) -> VoiceSession:
+    def _running_session(self) -> VoiceSession | RealtimeSession:
         session = self._session
         if session is None or self._session_task is None:
             raise CommandError("session_not_running", "No session is running")
@@ -488,11 +620,110 @@ class RuntimeController:
         raise CommandError("session_start_failed", "The voice session did not start")
 
     async def _save_history(self) -> None:
-        await save_history(
-            self._history_path,
-            ConversationHistory(
-                conversation_id=self._message_history.conversation_id,
-                messages=self._message_history.get_history(),
-                turns=self.view.persisted_turns(),
+        async with self._history_lock:
+            await save_history(
+                self._history_path,
+                ConversationHistory(
+                    conversation_id=self._message_history.conversation_id,
+                    messages=self._message_history.get_history(),
+                    turns=self.view.persisted_turns(),
+                    realtime_messages=list(self._realtime_messages),
+                ),
+            )
+
+    async def _deliver_report(self, parent_id: str, message: BackgroundMessage) -> bool:
+        session = self._session
+        if parent_id != self._message_history.conversation_id or not isinstance(
+            session, RealtimeSession
+        ):
+            return False
+        try:
+            await session.post_background(message)
+        except RuntimeError:
+            return False
+        self._realtime_messages.append(
+            {
+                "role": "user",
+                "content": "[Background task data]\n"
+                + json.dumps(
+                    {
+                        "task_id": message.task_id,
+                        "kind": message.kind,
+                        "content": message.content,
+                    },
+                    ensure_ascii=False,
+                ),
+            }
+        )
+        await self._save_history()
+        return True
+
+    def _build_realtime(self, config: AppConfig) -> RealtimeSession:
+        settings = config.realtime
+        assert settings is not None
+        parent_id = self._message_history.conversation_id
+        # Runtime facts are context data, never part of the base instructions.
+        context = HistoryMessage(
+            "user",
+            "[Background task data]\n"
+            + json.dumps(
+                {
+                    "kind": "session_context",
+                    "workspace": config.bumblehive.get("runtime", {}).get(
+                        "workspace", ""
+                    ),
+                    "worker_tools": config.bumblehive.get("agent", {}).get(
+                        "tool_names"
+                    ),
+                },
+                ensure_ascii=False,
             ),
+        )
+        common = {
+            "api_key": settings.api_key,
+            "model": settings.model,
+            "instructions": build_realtime_instructions(settings.instructions),
+            "proxy": settings.proxy,
+        }
+        if settings.url:
+            common["url"] = settings.url
+        if settings.voice:
+            common["voice"] = settings.voice
+        model = (
+            QwenRealtime(
+                **common,
+                speech_rate=settings.speech_rate,
+                enable_speech_emotion=settings.enable_speech_emotion,
+                output_language=settings.output_language,
+            )
+            if settings.provider == "qwen"
+            else OpenAIRealtime(
+                **common, input_transcription={"model": settings.transcription_model}
+            )
+        )
+        audio = config.audio
+
+        return RealtimeSession(
+            audio=LocalAudio(
+                input_device=audio.input_device,
+                output_device=audio.output_device,
+                input_sample_rate=16_000,
+                output_sample_rate=48_000,
+                block_ms=audio.block_ms,
+                capture_buffer_ms=audio.capture_buffer_ms,
+                latency=audio.latency,
+                echo_cancellation=audio.echo_cancellation,
+                input_filter=RNNoiseFilter() if audio.noise_suppression else None,
+            ),
+            model=model,
+            tools=self.subagents.tools(parent_id),
+            history=[
+                HistoryMessage(
+                    cast(Literal["user", "assistant", "system"], m["role"]),
+                    m["content"],
+                )
+                for m in self._realtime_messages
+            ]
+            + [context],
+            observers=[self],
         )

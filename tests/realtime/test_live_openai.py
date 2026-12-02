@@ -14,7 +14,7 @@ from lalk.observability import (
 )
 from lalk.realtime import OpenAIRealtime
 from tests.realtime.helpers import Audio, Observer
-from tests.realtime.test_live_qwen import _live_wait
+from tests.realtime.test_live_qwen import _live_wait, check_real_worker_round_trip
 
 pytestmark = [
     pytest.mark.asyncio,
@@ -95,3 +95,11 @@ async def test_live_interruption_and_next_turn(voice_barge_in):
     finally:
         await session.stop()
         await run
+
+
+@pytest.mark.skipif(
+    os.getenv("LALK_LIVE_WORKER") != "1",
+    reason="Set LALK_LIVE_WORKER=1 and BUMBLEHIVE_* for a real worker provider",
+)
+async def test_live_real_worker_bidirectional_round_trip(tmp_path):
+    await check_real_worker_round_trip(tmp_path, live_model)

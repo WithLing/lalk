@@ -17,6 +17,7 @@ class ConversationHistory(BaseModel):
     conversation_id: str = Field(min_length=1)
     messages: list[dict[str, Any]]
     turns: list[dict[str, Any]]
+    realtime_messages: list[dict[str, str]] = Field(default_factory=list)
 
 
 def load_history(path: Path) -> ConversationHistory | None:

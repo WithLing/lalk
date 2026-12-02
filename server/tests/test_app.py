@@ -33,10 +33,10 @@ class StubController:
     async def start(self) -> str:
         return "session-1"
 
-    def interrupt(self) -> bool:
+    async def interrupt(self) -> bool:
         return False
 
-    def submit_text(self, text: str) -> None:
+    async def submit_text(self, text: str) -> None:
         self.texts.append(text)
 
     async def new_conversation(self) -> str:

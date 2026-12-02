@@ -130,12 +130,15 @@ def test_build_session_selects_asr(provider, app_config, tmp_path, monkeypatch):
     factory = Mock(wraps=runtime_module.VoiceSession)
     monkeypatch.setattr(runtime_module, "VoiceSession", factory)
     runtime_module.build_session(
-        AppConfig.model_validate(data), runtime,
-        bumblehive.MessageHistory(), runtime.proactive,
+        AppConfig.model_validate(data),
+        runtime,
+        bumblehive.MessageHistory(),
+        runtime.proactive,
     )
     asr = factory.call_args.kwargs["asr"]
     expected = (
-        runtime_module.VolcengineASR if provider == "volcengine"
+        runtime_module.VolcengineASR
+        if provider == "volcengine"
         else runtime_module.QwenAudioASR
     )
     assert isinstance(asr, expected)
@@ -181,12 +184,12 @@ async def test_end_voice_session_tool_requests_graceful_session_stop() -> None:
     assert session.stop_requested is True
     tool = agent.tools.get_tool("end_voice_session")
     assert tool is not None
-    assert "会话目标和完成条件" in tool.description
-    assert "调用前不要输出承接语" in tool.description
-    assert "工具成功后只回复" in tool.description
-    assert "简短自然结束语" in tool.description
-    assert "不再提问、重复告别" in tool.description
-    assert "目标只完成一部分" in tool.description
+    assert "session goal and " in tool.description
+    assert "without any spoken preamble" in tool.description
+    assert "After success, give exactly one" in tool.description
+    assert "natural closing sentence" in tool.description
+    assert "Do not ask more questions, repeat farewells" in tool.description
+    assert "the goal is only partially" in tool.description
     assert tool.parameters == {
         "additionalProperties": False,
         "properties": {},
@@ -236,8 +239,8 @@ async def test_controller_runs_exactly_one_session(
     with pytest.raises(CommandError, match="already active"):
         await runtime.start()
 
-    runtime.submit_text("hello")
-    assert runtime.interrupt() is True
+    await runtime.submit_text("hello")
+    assert await runtime.interrupt() is True
     assert built[0].texts == ["hello"]
     assert await runtime.stop() is True
     assert runtime.view.runtime_state == "idle"

@@ -232,9 +232,10 @@ def register_proactive_tools(
     @tools.tool(
         name="schedule_proactive",
         description=(
-            "当用户要求未来提醒或主动联系时，必须调用此工具，不能只口头答应。"
-            "available_at 是包含时区的 ISO 8601 时间；instruction 描述届时"
-            "主动对话的目标，而不是现在回复用户的话。"
+            "When the user requests a future reminder or proactive contact, you must "
+            "call this tool rather than merely promise to do so. available_at is "
+            "an ISO 8601 timestamp with a timezone. instruction describes the goal "
+            "of that future conversation, not a reply to the user now."
         ),
     )
     async def schedule_proactive(
@@ -259,7 +260,7 @@ def register_proactive_tools(
 
     @tools.tool(
         name="cancel_proactive",
-        description="取消一个尚未处理的主动联系请求。",
+        description="Cancel a pending proactive contact request.",
     )
     async def cancel_proactive(request_id: str) -> dict[str, bool]:
         try:

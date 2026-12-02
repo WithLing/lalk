@@ -91,18 +91,46 @@ class ConversationInactivityConfig(_ConfigModel):
     on_exhausted: Literal["wait", "stop", "farewell"] = "wait"
 
 
+class RealtimeConfig(_ConfigModel):
+    provider: Literal["qwen", "openai"] = "qwen"
+    api_key: str = Field(min_length=1)
+    model: str = Field(min_length=1)
+    url: str | None = None
+    voice: str | None = None
+    proxy: str | None = None
+    instructions: str = ""  # Supplemental preferences; server base rules always apply.
+    speech_rate: float = Field(default=1.0, ge=0.5, le=2.0)
+    enable_speech_emotion: bool = True
+    output_language: str = "zh"
+    transcription_model: str = "gpt-4o-mini-transcribe"
+
+
 class AppConfig(_ConfigModel):
+    mode: Literal["pipeline", "realtime"] = "pipeline"
+    realtime: RealtimeConfig | None = None
     audio: AudioConfig = Field(default_factory=AudioConfig)
     vad: VADConfig = Field(default_factory=VADConfig)
     turn_detection: TurnDetectionConfig = Field(default_factory=TurnDetectionConfig)
     interruption: InterruptionConfig = Field(default_factory=InterruptionConfig)
-    asr: QwenAudioASRConfig | VolcengineASRConfig = Field(discriminator="provider")
+    asr: QwenAudioASRConfig | VolcengineASRConfig | None = Field(
+        default=None, discriminator="provider"
+    )
     bumblehive: dict[str, Any]
     personalization_enabled: bool = Field(default=False, strict=True)
     opening_enabled: bool = Field(default=False, strict=True)
     send_audio_to_llm: bool = Field(default=False, strict=True)
-    tts: VolcengineTTSConfig | QwenAudioTTSConfig = Field(discriminator="provider")
+    tts: VolcengineTTSConfig | QwenAudioTTSConfig | None = Field(
+        default=None, discriminator="provider"
+    )
     inactivity_policy: ConversationInactivityConfig | None = None
+
+    @model_validator(mode="after")
+    def validate_mode(self):
+        if self.mode == "pipeline" and (self.asr is None or self.tts is None):
+            raise ValueError("pipeline requires asr and tts")
+        if self.mode == "realtime" and self.realtime is None:
+            raise ValueError("realtime configuration is required")
+        return self
 
     @model_validator(mode="before")
     @classmethod

@@ -101,6 +101,32 @@ def create_app(
             ) from error
         return {"models": models}
 
+    @app.get("/api/workers")
+    async def workers(request: Request):
+        runtime = _runtime(request)
+        return runtime.subagents.snapshot(runtime.conversation_id)
+
+    @app.get("/api/workers/{task_id}")
+    async def worker_history(task_id: str, request: Request):
+        runtime = _runtime(request)
+        try:
+            return {
+                "messages": await runtime.subagents.history(
+                    runtime.conversation_id, task_id
+                )
+            }
+        except ValueError as error:
+            raise HTTPException(status_code=404, detail=str(error)) from error
+
+    @app.post("/api/workers/{task_id}/cancel")
+    async def cancel_worker(task_id: str, request: Request):
+        runtime = _runtime(request)
+        try:
+            await runtime.subagents.cancel(runtime.conversation_id, task_id)
+        except ValueError as error:
+            raise HTTPException(status_code=404, detail=str(error)) from error
+        return {"cancelled": True}
+
     @app.websocket("/ws")
     async def runtime_socket(websocket: WebSocket) -> None:
         origin = websocket.headers.get("origin")
@@ -175,9 +201,9 @@ async def _execute_command(
             case StopCommand():
                 data = {"stopped": await runtime.stop()}
             case InterruptCommand():
-                data = {"interrupted": runtime.interrupt()}
+                data = {"interrupted": await runtime.interrupt()}
             case SubmitTextCommand(text=text):
-                runtime.submit_text(text)
+                await runtime.submit_text(text)
                 data = {"accepted": True}
             case NewConversationCommand():
                 data = {"conversation_id": await runtime.new_conversation()}

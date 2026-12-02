@@ -32,6 +32,7 @@ from lalk.observability import (
     UserInputEvent,
     VoiceEvent,
 )
+from lalk.observability.events import BackgroundTaskEvent, RealtimeResponseEvent
 
 from .proactive import ProactiveRequest
 
@@ -123,6 +124,11 @@ class RuntimeView:
         self.stage = "idle" if runtime_state == "idle" else runtime_state
         self.stage_started_at: float | None = None
         self.session_id: str | None = None
+        self.workers: list[dict[str, Any]] = []
+        self.realtime_mode = False
+        self._rt_turn = 0
+        self._rt_pending = ("", "voice")
+        self._rt_awaiting_transcript: int | None = None
         self.sequence = 0
         self.components: dict[str, dict[str, Any]] = {}
         self.input_level = 0.0
@@ -160,6 +166,17 @@ class RuntimeView:
     def on_event(self, event: VoiceEvent) -> None:
         """Consume one Lalk event without blocking its dispatcher."""
 
+        if self.realtime_mode:
+            if isinstance(event, TranscriptEvent) and event.is_final:
+                self.realtime_input(event.text, "voice")
+            if isinstance(event, RealtimeResponseEvent):
+                self._realtime_response(event)
+                return
+            if isinstance(event, BackgroundTaskEvent):
+                self._publish(
+                    "background.message", asdict(event), timestamp=event.timestamp
+                )
+                return
         self._apply(event)
         if isinstance(event, AgentRequestEvent):
             data = {
@@ -180,6 +197,69 @@ class RuntimeView:
             data = asdict(event)
             timestamp = data.pop("timestamp")
         self._publish(_EVENT_TYPES[type(event)], data, timestamp=timestamp)
+
+    def worker_event(self, data: dict[str, Any]) -> None:
+        child = data.get("child")
+        if child is not None:
+            self.workers = [c for c in self.workers if c["task_id"] != child["task_id"]]
+            self.workers.append(copy.deepcopy(child))
+        elif data["type"] == "worker.event":
+            for entry in self.workers:
+                if entry["task_id"] == data["task_id"]:
+                    entry["run_id"] = data["event"]["run_id"]
+                    entry["trace"].append(copy.deepcopy(data["event"]))
+        self._publish(data["type"], data)
+
+    @property
+    def realtime_turn_id(self) -> int:
+        return self._rt_turn
+
+    @property
+    def pending_realtime_transcript(self) -> int:
+        return self._rt_awaiting_transcript or 0
+
+    def realtime_input(self, text: str, source: str) -> None:
+        if source == "voice" and self._rt_awaiting_transcript is not None:
+            turn = self._turns_by_id.get(self._rt_awaiting_transcript)
+            if turn is not None:
+                turn["user_text"] = text
+            self._rt_awaiting_transcript = None
+            self._publish("realtime.update", {"turns": copy.deepcopy(self.turns)})
+        else:
+            self._rt_pending = (text, source)
+
+    def _realtime_response(self, event: RealtimeResponseEvent) -> None:
+        if event.kind == "started":
+            self._rt_turn += 1
+            text, source = self._rt_pending
+            self._rt_pending = ("", "voice")
+            self._create_turn(
+                UserInputEvent(
+                    session_id=event.session_id,
+                    turn_id=self._rt_turn,
+                    text=text,
+                    source=InputSource(source),
+                )
+            )
+            if not text and self._awaiting_transcript:
+                self._rt_awaiting_transcript = self._rt_turn
+            self._active_turn_id = self._rt_turn
+        elif self._rt_turn in self._turns_by_id:
+            turn = self._turn(self._rt_turn)
+            if event.kind == "text":
+                turn["assistant"]["parts"].append({"type": "text", "text": event.text})
+            elif event.kind == "done":
+                if turn["state"] != "interrupted":
+                    turn["state"] = (
+                        "completed" if event.status == "completed" else "interrupted"
+                    )
+                self._active_turn_id = None
+        self._update_stage(event.timestamp)
+        self._publish(
+            "realtime.update",
+            {"turns": copy.deepcopy(self.turns)},
+            timestamp=event.timestamp,
+        )
 
     def set_proactive_offer(self, request: ProactiveRequest | None) -> None:
         """Publish the one desktop offer currently awaiting a user decision."""
@@ -243,6 +323,7 @@ class RuntimeView:
             "input_gate": copy.deepcopy(self.input_gate),
             "live_transcript": copy.deepcopy(self.live_transcript),
             "turns": copy.deepcopy(self.turns),
+            "workers": copy.deepcopy(self.workers),
             "error": copy.deepcopy(self.error),
             "proactive_offer": copy.deepcopy(self.proactive_offer),
         }
@@ -274,6 +355,13 @@ class RuntimeView:
             case SessionEvent(state=SessionState.READY):
                 self.runtime_state = "running"
             case SessionEvent(state=SessionState.STOPPING):
+                if self.realtime_mode and self._playback_active:
+                    turn = self._turn(self._rt_turn)
+                    turn["state"] = "interrupted"
+                    turn["assistant"]["playback_state"] = "interrupted"
+                    self._publish(
+                        "realtime.update", {"turns": copy.deepcopy(self.turns)}
+                    )
                 if self.runtime_state != "failed":
                     self.runtime_state = "stopping"
             case SessionEvent(state=SessionState.STOPPED):
@@ -369,6 +457,15 @@ class RuntimeView:
                 )
             ):
                 self._synthesis_active = False
+            case PlaybackEvent(state=PlaybackState.INTERRUPTED) if self.realtime_mode:
+                if event.turn_id in self._turns_by_id:
+                    self._turn(event.turn_id)["state"] = "interrupted"
+                    self._turn(event.turn_id)["assistant"]["playback_state"] = (
+                        "interrupted"
+                    )
+                self._playback_active = False
+                self._active_turn_id = None
+                self._publish("realtime.update", {"turns": copy.deepcopy(self.turns)})
             case PlaybackEvent(state=PlaybackState.STARTED | PlaybackState.PROGRESS):
                 self._playback_active = True
                 assistant = self._turn(event.turn_id)["assistant"]
@@ -411,7 +508,8 @@ class RuntimeView:
             "source": event.source.value,
             "user_text": (
                 ""
-                if event.source in {
+                if event.source
+                in {
                     InputSource.OPENING,
                     InputSource.PROACTIVE,
                     InputSource.FOLLOWUP,
@@ -440,6 +538,9 @@ class RuntimeView:
         raise KeyError(call_id)
 
     def _reset_session(self, session_id: str) -> None:
+        self._rt_turn = 0
+        self._rt_pending = ("", "voice")
+        self._rt_awaiting_transcript = None
         self.session_id = session_id
         self.components.clear()
         self.input_level = 0.0
@@ -461,8 +562,11 @@ class RuntimeView:
     def _discard_active_turn(self) -> None:
         if self._active_turn_id is None:
             return
-        turn = self._turns_by_id.pop(self._active_turn_id)
-        self.turns.remove(turn)
+        if self.realtime_mode:
+            self._turn(self._active_turn_id)["state"] = "interrupted"
+        else:
+            turn = self._turns_by_id.pop(self._active_turn_id)
+            self.turns.remove(turn)
 
     def _update_stage(self, timestamp: float | None = None) -> None:
         if self.runtime_state != "running":
