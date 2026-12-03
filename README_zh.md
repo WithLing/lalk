@@ -27,6 +27,18 @@ Lalk 将实时语音交互需要的完整链路放在同一个项目中：麦克
 Python SDK 采用模块化设计，音频、ASR、VAD、Agent、TTS 和回合检测组件都可以独立
 替换。桌面端会把 Python 服务打包为本地 Sidecar，运行时通信保持在 localhost。
 
+## 两种对话模式
+
+**联级模式：灵活组合，精细控制。** 自由组合 ASR、LLM / Agent 与 TTS，
+独立配置和替换每个环节，支持流式回复与自然打断。
+
+**Realtime 模式：边聊边办，无需等待。** Qwen 或 OpenAI 实时语音模型负责对话与轻量工具调用，
+后台 Worker 并行执行任务。Router 与 Worker 双向通信，支持澄清需求、补充任务和回报结果。
+
+![联级与 Realtime 架构：可组合的 ASR–Agent–TTS 语音管道，以及实时语音 Router 与并行 Worker。](./assets/architecture/conversation-modes-zh.svg)
+
+在桌面端配置页即可切换模式，并可在对话界面查看各 Worker 的对话与工具执行情况。
+
 ## 核心能力
 
 - 支持自然打断的全双工实时语音会话。
@@ -41,12 +53,12 @@ Python SDK 采用模块化设计，音频、ASR、VAD、Agent、TTS 和回合检
 
 ## 平台支持
 
-Lalk 当前面向 **搭载 M 系列芯片、运行 macOS 14 或更高版本的 Apple Silicon Mac**。
+Lalk 当前面向 **搭载 M 系列芯片、运行 macOS 15 或更高版本的 Apple Silicon Mac**。
 
 ### 环境要求
 
 - Apple Silicon Mac
-- macOS 14+
+- macOS 15+
 - Python 3.11+
 - Node.js 22+
 - pnpm 10.33.0

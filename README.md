@@ -29,6 +29,21 @@ The Python SDK is modular, so each audio, ASR, VAD, Agent, TTS, and turn-detecti
 component can be replaced independently. The desktop application packages the
 Python server as a local sidecar and keeps runtime traffic on localhost.
 
+## Conversation Modes
+
+**Pipeline — compose your voice stack.** Combine interchangeable ASR, LLM / Agent,
+and TTS components, with streaming responses and natural interruption handling.
+
+**Realtime — keep talking while work gets done.** A Qwen or OpenAI realtime voice
+model handles conversation and lightweight tools, while background Workers execute
+tasks in parallel. Router and Workers exchange messages to clarify requirements,
+adjust tasks, and report results.
+
+![Pipeline and Realtime architectures: a modular ASR–Agent–TTS pipeline and a realtime voice Router with parallel Workers.](./assets/architecture/conversation-modes-en.svg)
+
+Choose either mode in the desktop configuration page. Worker conversations and tool
+activity are available in the desktop interface.
+
 ## Core Capabilities
 
 - Full-duplex voice sessions with natural user interruption.
@@ -43,13 +58,13 @@ Python server as a local sidecar and keeps runtime traffic on localhost.
 
 ## Platform Support
 
-Lalk currently targets **Apple Silicon Macs (M-series) running macOS 14 or
+Lalk currently targets **Apple Silicon Macs (M-series) running macOS 15 or
 later**.
 
 ### Requirements
 
 - Apple Silicon Mac
-- macOS 14+
+- macOS 15+
 - Python 3.11+
 - Node.js 22+
 - pnpm 10.33.0
