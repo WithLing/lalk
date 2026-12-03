@@ -167,8 +167,6 @@ class RuntimeView:
         """Consume one Lalk event without blocking its dispatcher."""
 
         if self.realtime_mode:
-            if isinstance(event, TranscriptEvent) and event.is_final:
-                self.realtime_input(event.text, "voice")
             if isinstance(event, RealtimeResponseEvent):
                 self._realtime_response(event)
                 return
@@ -197,6 +195,10 @@ class RuntimeView:
             data = asdict(event)
             timestamp = data.pop("timestamp")
         self._publish(_EVENT_TYPES[type(event)], data, timestamp=timestamp)
+        if self.realtime_mode and isinstance(event, TranscriptEvent) and event.is_final:
+            # Publish the final live text before committing it to the turn;
+            # realtime.update then replaces that preview instead of duplicating it.
+            self.realtime_input(event.text, "voice")
 
     def worker_event(self, data: dict[str, Any]) -> None:
         child = data.get("child")
@@ -224,6 +226,7 @@ class RuntimeView:
             if turn is not None:
                 turn["user_text"] = text
             self._rt_awaiting_transcript = None
+            self.live_transcript = None
             self._publish("realtime.update", {"turns": copy.deepcopy(self.turns)})
         else:
             self._rt_pending = (text, source)
@@ -244,6 +247,7 @@ class RuntimeView:
             if not text and self._awaiting_transcript:
                 self._rt_awaiting_transcript = self._rt_turn
             self._active_turn_id = self._rt_turn
+            self.live_transcript = None
         elif self._rt_turn in self._turns_by_id:
             turn = self._turn(self._rt_turn)
             if event.kind == "text":
@@ -397,6 +401,9 @@ class RuntimeView:
                 self._speech_active = False
                 self._awaiting_transcript = True
             case TranscriptEvent():
+                # Realtime has no pipeline UserInputEvent to clear this flag.
+                if self.realtime_mode and event.is_final:
+                    self._awaiting_transcript = False
                 self.live_transcript = {
                     "text": event.text,
                     "is_final": event.is_final,

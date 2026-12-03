@@ -1,5 +1,6 @@
 from datetime import UTC, datetime
 
+import pytest
 from lalk_server.proactive import ProactiveRequest, ProactiveState
 from lalk_server.protocol import (
     COMMAND_ADAPTER,
@@ -15,8 +16,11 @@ from lalk.observability import (
     MetricsEvent,
     PlaybackEvent,
     PlaybackState,
+    RealtimeResponseEvent,
     SessionEvent,
     SessionState,
+    SpeechEvent,
+    SpeechState,
     ToolCallFinishedEvent,
     ToolCallStartedEvent,
     TranscriptEvent,
@@ -382,3 +386,55 @@ def test_opening_internal_input_is_hidden() -> None:
     assert message["data"]["text"] == ""
     assert view.snapshot()["turns"][0]["source"] == "opening"
     assert view.snapshot()["turns"][0]["user_text"] == ""
+
+
+@pytest.mark.parametrize(
+    "transcript_at", ["before_response", "during_playback", "after_playback"]
+)
+def test_realtime_voice_returns_to_listening_after_final_transcript(transcript_at):
+    view = RuntimeView("running")
+    view.realtime_mode = True
+    view.on_event(SpeechEvent(session_id="s", state=SpeechState.STARTED))
+    view.on_event(SpeechEvent(session_id="s", state=SpeechState.STOPPED))
+    assert view.stage == "transcribing"
+    transcript = TranscriptEvent(session_id="s", text="三加四", is_final=True)
+    if transcript_at == "before_response":
+        view.on_event(transcript)
+    view.on_event(
+        RealtimeResponseEvent(session_id="s", response_id="r", kind="started")
+    )
+    view.on_event(PlaybackEvent(session_id="s", turn_id=1, state=PlaybackState.STARTED))
+    if transcript_at == "during_playback":
+        view.on_event(transcript)
+        assert view.stage == "playing"
+    view.on_event(
+        RealtimeResponseEvent(
+            session_id="s", response_id="r", kind="done", status="completed"
+        )
+    )
+    view.on_event(
+        PlaybackEvent(session_id="s", turn_id=1, state=PlaybackState.FINISHED)
+    )
+    if transcript_at == "after_playback":
+        view.on_event(transcript)
+    assert view.stage == "listening"
+    assert view.snapshot()["stage"] == "listening"
+    assert view.turns[0]["user_text"] == "三加四"
+
+
+def test_late_realtime_transcript_moves_preview_into_one_user_message():
+    view = RuntimeView("running")
+    view.realtime_mode = True
+    view.on_event(SpeechEvent(session_id="s", state=SpeechState.STOPPED))
+    view.on_event(
+        RealtimeResponseEvent(session_id="s", response_id="r", kind="started")
+    )
+    queue = view.subscribe()
+    queue.get_nowait()
+    view.on_event(TranscriptEvent(session_id="s", text="你好", is_final=True))
+    preview = queue.get_nowait()
+    committed = queue.get_nowait()
+    assert preview["type"] == "transcript.update"
+    assert committed["type"] == "realtime.update"
+    assert [t["user_text"] for t in committed["data"]["turns"]] == ["你好"]
+    assert view.snapshot()["live_transcript"] is None

@@ -344,3 +344,20 @@ it("keeps worker trace separate from foreground replies", () => {
   });
   expect(state.workers[0].task_id).toBe("t");
 });
+
+
+describe("realtime transcript handoff", () => {
+  it("replaces the live ASR preview with its committed user turn, including repeated utterances", () => {
+    let state = runtimeReducer(initialRuntimeState, {type: "snapshot", snapshot});
+    for (let turnId = 1; turnId <= 2; turnId++) {
+      state = runtimeReducer(state, {type: "event", event: event(turnId * 2, "transcript.update", {text: "你好", is_final: true})});
+      expect(state.liveTranscript?.text).toBe("你好");
+      state = runtimeReducer(state, {type: "event", event: event(turnId * 2 + 1, "realtime.update", {turns: [...state.turns, {
+        session_id: "s", turn_id: turnId, source: "voice", user_text: "你好", state: "started",
+        assistant: {parts: [], playback_state: null, spoken_text: ""}, metrics: null, error: null,
+      }]})});
+      expect(state.liveTranscript).toBeNull();
+      expect(state.turns).toHaveLength(turnId);
+    }
+  });
+});
