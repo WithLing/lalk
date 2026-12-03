@@ -438,3 +438,44 @@ def test_late_realtime_transcript_moves_preview_into_one_user_message():
     assert committed["type"] == "realtime.update"
     assert [t["user_text"] for t in committed["data"]["turns"]] == ["你好"]
     assert view.snapshot()["live_transcript"] is None
+
+
+def test_realtime_stream_sends_deltas_and_preserves_text_tool_order():
+    view = RuntimeView("running")
+    view.realtime_mode = True
+    queue = view.subscribe()
+    queue.get_nowait()
+    view.on_event(
+        RealtimeResponseEvent(session_id="s", response_id="r", kind="started")
+    )
+    assert queue.get_nowait()["type"] == "realtime.update"
+    for _ in range(100):
+        view.on_event(
+            RealtimeResponseEvent(
+                session_id="s", response_id="r", kind="text", text="字"
+            )
+        )
+        update = queue.get_nowait()
+        assert update["type"] == "assistant.text.delta"
+        assert update["data"] == {"session_id": "s", "turn_id": 1, "delta": "字"}
+    view.on_event(
+        ToolCallStartedEvent(
+            session_id="s", turn_id=1, call_id="c", name="read_file", arguments={}
+        )
+    )
+    assert queue.get_nowait()["type"] == "tool.started"
+    view.on_event(
+        RealtimeResponseEvent(session_id="s", response_id="r", kind="text", text="继续")
+    )
+    assert queue.get_nowait()["type"] == "assistant.text.delta"
+    parts = view.snapshot()["turns"][0]["assistant"]["parts"]
+    assert [part["type"] for part in parts] == ["text", "tool", "text"]
+    assert parts[0]["text"] == "字" * 100 and parts[2]["text"] == "继续"
+    view.on_event(
+        RealtimeResponseEvent(
+            session_id="s", response_id="r", kind="done", status="completed"
+        )
+    )
+    final = queue.get_nowait()
+    assert final["type"] == "realtime.update"
+    assert final["data"]["turns"][0]["assistant"]["parts"] == parts

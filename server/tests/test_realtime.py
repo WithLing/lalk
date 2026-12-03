@@ -135,7 +135,8 @@ async def test_late_transcript_order_and_original_reply_survive_interruption(
     stored = load_history(path.parent / "history.json")
     assert stored.realtime_messages[0] == {"role": "user", "content": "late question"}
     assert stored.realtime_messages[1] == {
-        "role": "assistant", "content": "long answer"
+        "role": "assistant",
+        "content": "long answer",
     }
     assert stored.turns[0]["state"] == "interrupted"
     assert stored.turns[0]["user_text"] == "late question"
@@ -265,3 +266,44 @@ async def test_restart_restores_full_history_and_delivers_only_pending_reports(
         assert not models[1].requests  # history restoration is silent
     finally:
         await controller.close()
+
+
+@pytest.mark.parametrize("status", ["completed", "cancelled"])
+async def test_realtime_text_updates_memory_until_response_done(
+    monkeypatch, tmp_path, config_data, status
+):
+    path = tmp_path / "config.json"
+    await save_config(path, config(config_data))
+    controller = RuntimeController(path)
+    controller.view.realtime_mode = True
+    save = AsyncMock(wraps=controller._save_history)
+    monkeypatch.setattr(controller, "_save_history", save)
+    await controller.on_event(
+        RealtimeResponseEvent(session_id="s", response_id="r", kind="started")
+    )
+    for _ in range(100):
+        await controller.on_event(
+            RealtimeResponseEvent(
+                session_id="s", response_id="r", kind="text", text="字"
+            )
+        )
+    assert save.await_count == 0
+    assert controller._realtime_response_text["r"] == "字" * 100
+    assert controller.view.turns[0]["assistant"]["parts"] == [
+        {"type": "text", "text": "字" * 100}
+    ]
+    await controller.on_event(
+        RealtimeResponseEvent(
+            session_id="s", response_id="r", kind="done", status=status
+        )
+    )
+    assert save.await_count == 1
+    stored = load_history(path.parent / "history.json")
+    assert stored.realtime_messages == [{"role": "assistant", "content": "字" * 100}]
+    assert stored.turns[0]["state"] == (
+        "completed" if status == "completed" else "interrupted"
+    )
+    restored = RuntimeController(path)
+    assert restored._realtime_messages == stored.realtime_messages
+    await controller.close()
+    await restored.close()

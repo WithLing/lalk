@@ -460,6 +460,7 @@ class RuntimeController:
             )
             and self._config
             and self._config.mode == "realtime"
+            and not (isinstance(event, RealtimeResponseEvent) and event.kind != "done")
             and not (
                 isinstance(event, PlaybackEvent) and event.state.value == "progress"
             )

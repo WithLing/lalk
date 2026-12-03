@@ -251,7 +251,21 @@ class RuntimeView:
         elif self._rt_turn in self._turns_by_id:
             turn = self._turn(self._rt_turn)
             if event.kind == "text":
-                turn["assistant"]["parts"].append({"type": "text", "text": event.text})
+                parts = turn["assistant"]["parts"]
+                if not parts or parts[-1]["type"] != "text":
+                    parts.append({"type": "text", "text": ""})
+                parts[-1]["text"] += event.text
+                self._update_stage(event.timestamp)
+                self._publish(
+                    "assistant.text.delta",
+                    {
+                        "session_id": event.session_id,
+                        "turn_id": self._rt_turn,
+                        "delta": event.text,
+                    },
+                    timestamp=event.timestamp,
+                )
+                return
             elif event.kind == "done":
                 if turn["state"] != "interrupted":
                     turn["state"] = (
