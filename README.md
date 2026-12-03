@@ -9,7 +9,7 @@
 A Python SDK, server, and desktop workspace for real-time voice agents.
 
 [![Python](https://img.shields.io/badge/Python-3.11%2B-blue)](https://www.python.org/)
-[![PyPI](https://img.shields.io/pypi/v/lalk?label=PyPI)](https://pypi.org/project/lalk/)
+[![PyPI](https://img.shields.io/badge/PyPI-0.2.0-blue)](https://pypi.org/project/lalk/)
 [![Platform](https://img.shields.io/badge/macOS-Apple%20Silicon-black)](https://www.apple.com/macos/)
 
 <p>English | <a href="./README_zh.md">简体中文</a></p>
