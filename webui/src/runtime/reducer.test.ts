@@ -329,18 +329,36 @@ describe("runtimeReducer", () => {
 });
 
 
-it("keeps worker trace separate from foreground replies", () => {
-  const child = {task_id: "t", parent_id: "p", title: "Read", status: "running", run_id: "r", result: "", trace: []};
+it("keeps compact worker updates separate from foreground replies", () => {
+  let seq = 0;
+  const child = {task_id: "t", parent_id: "p", title: "Read", status: "running", run_id: "r", result: "", tools: {}, live_text: ""};
   let state = runtimeReducer(initialRuntimeState, {
-    type: "event", event: event(1, "worker.state", {child}),
+    type: "event", event: event(++seq, "worker.state", {child}),
   });
-  state = runtimeReducer(state, {
-    type: "event", event: event(2, "worker.event", {task_id: "t", event: {kind: "tool.call.started", run_id: "r", payload: {name: "read_file"}}}),
-  });
-  expect(state.workers[0].trace).toHaveLength(1);
+  for (const status of ["running", "succeeded"]) {
+    state = runtimeReducer(state, {
+      type: "event", event: event(++seq, "worker.tool", {task_id: "t", run_id: "r", tool: {
+        call_id: "c", name: "read_file", state: status, arguments: {}, elapsed_ms: 10, run_id: "r",
+      }}),
+    });
+  }
+  expect(Object.values(state.workers[0].tools)).toHaveLength(1);
+  expect(state.workers[0].tools.c.state).toBe("succeeded");
+  const logCount = state.logs.length;
+  for (const delta of ["hello", " world"]) {
+    state = runtimeReducer(state, {
+      type: "event", event: event(++seq, "worker.text", {task_id: "t", run_id: "r", delta}),
+    });
+  }
+  expect(state.workers[0].live_text).toBe("hello world");
+  expect(state.logs).toHaveLength(logCount);
   expect(state.turns).toHaveLength(0);
   state = runtimeReducer(state, {
-    type: "event", event: event(3, "realtime.update", {turns: []}),
+    type: "event", event: event(++seq, "worker.text", {task_id: "t", run_id: "r", delta: "", reset: true}),
+  });
+  expect(state.workers[0].live_text).toBe("");
+  state = runtimeReducer(state, {
+    type: "event", event: event(++seq, "realtime.update", {turns: []}),
   });
   expect(state.workers[0].task_id).toBe("t");
 });

@@ -39,7 +39,8 @@ export function formatEvent(message: RuntimeEventMessage): string {
     case "realtime.update": return "Realtime 对话更新";
     case "background.message": return `后台报告 · ${value(data, "content")}`;
     case "worker.state": return `后台任务 · ${String((data.child as Record<string, unknown>)?.status ?? "")}`;
-    case "worker.event": return `Worker · ${String((data.event as Record<string, unknown>)?.kind ?? "")}`;
+    case "worker.tool": return `Worker · ${String((data.tool as Record<string, unknown>)?.name ?? "")} · ${String((data.tool as Record<string, unknown>)?.state ?? "")}`;
+    case "worker.text": return "Worker 回复更新";
     case "worker.error": return value(data, "message");
     case "audio.input_level":
       return "Microphone input level updated";

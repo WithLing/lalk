@@ -150,7 +150,8 @@ export interface RuntimeEventMessage {
     | "realtime.update"
     | "background.message"
     | "worker.state"
-    | "worker.event"
+    | "worker.text"
+    | "worker.tool"
     | "worker.error"
     | "runtime.state"
     | "session.state"
@@ -234,7 +235,8 @@ export interface Worker {
   status: string;
   run_id: string;
   result: string;
-  trace: Array<{kind: string; payload: Record<string, unknown>}>;
+  tools: Record<string, Omit<ToolPart, "type" | "result"> & {run_id: string}>;
+  live_text: string;
 }
 
 export interface AppConfig {
@@ -269,7 +271,6 @@ export interface AppConfig {
     };
   };
   bumblehive: Record<string, unknown>;
-  personalization_enabled: boolean;
   opening_enabled: boolean;
   send_audio_to_llm: boolean;
   tts: {

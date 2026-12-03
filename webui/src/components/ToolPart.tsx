@@ -330,6 +330,8 @@ export const ToolPart = memo(function ToolPart({ part }: { part: ToolPartData })
   const mutationWithDiff = MUTATION_TOOLS.has(part.name) && changes.length > 0;
   const expandable =
     mutationWithDiff ||
+    part.name === "sub_agent" ||
+    part.name === "send_message" ||
     READ_TOOLS.has(part.name) ||
     SHELL_TOOLS.has(part.name) ||
     !isKnownTool(part.name) ||

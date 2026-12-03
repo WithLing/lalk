@@ -70,7 +70,6 @@ export const DEFAULT_CONFIG: AppConfig = {
     runtime: {},
     mcp_servers: [],
   },
-  personalization_enabled: false,
   opening_enabled: false,
   send_audio_to_llm: false,
   tts: {
@@ -140,18 +139,14 @@ export const mergeGenerationConfig = (
 
 export const mergeAgentPersonalization = (
   agent: Record<string, unknown>,
-  enabled: boolean,
   instructions: string,
   dynamicContext: Record<string, string>,
 ): Record<string, unknown> => {
   const next = { ...agent };
-  if (enabled) {
-    next.instructions = instructions;
-    next.dynamic_context = dynamicContext;
-  } else {
-    delete next.instructions;
-    delete next.dynamic_context;
-  }
+  if (instructions.trim()) next.instructions = instructions.trim();
+  else delete next.instructions;
+  if (Object.keys(dynamicContext).length) next.dynamic_context = dynamicContext;
+  else delete next.dynamic_context;
   return next;
 };
 
@@ -163,7 +158,5 @@ export const createContextRows = (
     name,
     value: typeof value === "string" ? value : JSON.stringify(value),
   }));
-  return rows.length
-    ? rows
-    : [{ id: crypto.randomUUID(), name: "", value: "" }];
+  return rows;
 };

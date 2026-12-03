@@ -24,7 +24,6 @@ class MemoryStorage implements Storage {
 
 const generalConfig = (): AppConfig => ({
   ...DEFAULT_CONFIG,
-  personalization_enabled: true,
   opening_enabled: false,
   inactivity_policy: {
     timeout_seconds: 30,
@@ -70,7 +69,6 @@ describe("demo agent modes", () => {
     const current = generalConfig();
     const sales = applyAgentMode(current, "sales");
 
-    expect(sales.personalization_enabled).toBe(true);
     expect(sales.opening_enabled).toBe(true);
     expect(sales.inactivity_policy).toEqual({
       timeout_seconds: 3,
@@ -114,7 +112,6 @@ describe("demo agent modes", () => {
 
     expect(support.send_audio_to_llm).toBe(true);
     expect(restored.send_audio_to_llm).toBe(true);
-    expect(restored.personalization_enabled).toBe(current.personalization_enabled);
     expect(restored.opening_enabled).toBe(current.opening_enabled);
     expect(restored.inactivity_policy).toEqual(current.inactivity_policy);
     expect(restored.interruption).toEqual(current.interruption);
@@ -138,7 +135,6 @@ describe("demo agent modes", () => {
     const current = generalConfig();
     const sales = applyAgentMode(current, "sales");
     const restored = applyAgentMode(sales, "general", {
-      personalization_enabled: true,
       opening_enabled: false,
       inactivity_policy: null,
       agent: { instructions: "旧快照中的通用提示词" },

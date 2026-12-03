@@ -1,4 +1,4 @@
-import { CSSProperties, FormEvent, memo, useEffect, useRef, useState } from "react";
+import { FormEvent, memo, useEffect, useRef, useState } from "react";
 import type {
   LiveTranscript,
   RuntimeStage,
@@ -9,11 +9,12 @@ import {
   alignPartsToPlayback,
   conversationScrollKey,
 } from "../runtime/playback-text";
-import { MarkdownMessage } from "./MarkdownMessage";
+import { ConversationMessage, MessageParts } from "./ConversationMessage";
+import { Icon } from "./DesktopUI";
 import { StreamingTranscript } from "./StreamingTranscript";
-import { ToolPart } from "./ToolPart";
 
-type StageTone = "idle" | "listening" | "thinking" | "responding" | "interrupted";
+type StageTone =
+  "idle" | "listening" | "thinking" | "responding" | "interrupted";
 
 const interruptibleStages = new Set<RuntimeStage>([
   "thinking",
@@ -22,35 +23,35 @@ const interruptibleStages = new Set<RuntimeStage>([
   "playing",
 ]);
 
-const ConversationTurn = memo(function ConversationTurn({ turn }: { turn: Turn }) {
-  const visibleParts = turn.state === "completed"
-    ? turn.assistant.parts
-    : alignPartsToPlayback(
-        turn.assistant.parts,
-        turn.assistant.spoken_text,
-      );
+export const ConversationTurn = memo(function ConversationTurn({
+  turn,
+  onOpenWorker,
+}: {
+  turn: Turn;
+  onOpenWorker?: (id: string) => void;
+}) {
+  const visibleParts =
+    turn.state === "completed"
+      ? turn.assistant.parts
+      : alignPartsToPlayback(turn.assistant.parts, turn.assistant.spoken_text);
 
   return (
     <section className={`turn-group ${turn.state}`}>
-      {(turn.source === "voice" || turn.source === "text") && (
-        <article className="message-row user-row" aria-label="用户消息">
-          <div className="message-content"><MarkdownMessage>{turn.user_text}</MarkdownMessage></div>
-        </article>
-      )}
-      {visibleParts.map((part, index) =>
-        part.type === "tool" ? (
-          <ToolPart part={part} key={part.call_id} />
-        ) : (
-          <article className="message-row assistant-row" aria-label="助手消息" key={`text-${index}`}>
-            <div className="message-content">
-              <MarkdownMessage>{part.text}</MarkdownMessage>
-              <span className={turn.state === "started" && index === visibleParts.length - 1 ? "stream-caret" : ""} />
-            </div>
-          </article>
-        ),
-      )}
-      {turn.state === "interrupted" && visibleParts.length > 0 && (
-        <div className="turn-state"><i /><span>你打断了上一条回复</span><i /></div>
+      {(turn.source === "voice" || turn.source === "text") &&
+        turn.user_text.trim() && (
+          <ConversationMessage role="用户" text={turn.user_text} />
+        )}
+      <MessageParts
+        parts={visibleParts}
+        streaming={turn.state === "started"}
+        onOpenWorker={onOpenWorker}
+      />
+      {turn.state === "interrupted" && turn.assistant.parts.length > 0 && (
+        <div className="turn-state">
+          <i />
+          <span>你打断了上一条回复</span>
+          <i />
+        </div>
       )}
       {turn.error && (
         <article className="message-row error-row" aria-label="错误">
@@ -67,7 +68,11 @@ export function runtimeStagePresentation(
   interrupted: boolean,
 ): { label: string; hint: string; tone: StageTone } {
   if (interrupted) {
-    return { label: "已打断回复", hint: "已停止本轮语音播放", tone: "interrupted" };
+    return {
+      label: "已打断回复",
+      hint: "已停止本轮语音播放",
+      tone: "interrupted",
+    };
   }
   if (runtimeState === "starting") {
     return { label: "正在启动", hint: "正在准备语音服务", tone: "thinking" };
@@ -103,11 +108,11 @@ export function ConversationPanel({
   liveTranscript,
   runtimeState,
   stage,
-  inputLevel,
   interruptionSignal,
   pendingCommand,
   onSubmit,
   onInterrupt,
+  onOpenWorker,
 }: {
   turns: Turn[];
   liveTranscript: LiveTranscript | null;
@@ -118,31 +123,27 @@ export function ConversationPanel({
   pendingCommand: string | null;
   onSubmit: (text: string) => Promise<void>;
   onInterrupt: () => Promise<unknown>;
+  onOpenWorker?: (id: string) => void;
 }) {
   const [text, setText] = useState("");
-  const [composerExpanded, setComposerExpanded] = useState(false);
   const [interruptionVisible, setInterruptionVisible] = useState(false);
   const previousInterruptionRef = useRef(interruptionSignal);
   const interruptionTimerRef = useRef<number | null>(null);
   const scrollRef = useRef<HTMLDivElement>(null);
   const scrollFrameRef = useRef<number | null>(null);
   const stickToBottomRef = useRef(true);
-  const inputRef = useRef<HTMLInputElement>(null);
   const running = runtimeState === "running";
   const canInterrupt = running && interruptibleStages.has(stage);
-  const showComposer = composerExpanded;
   const scrollKey = `${conversationScrollKey(turns)}:${liveTranscript?.text ?? ""}`;
-  const stagePresentation = runtimeStagePresentation(stage, runtimeState, interruptionVisible);
-  const decibels = inputLevel > 0 ? 20 * Math.log10(inputLevel) : -60;
-  const meter = Math.max(0, Math.min(1, (decibels + 60) / 60));
-  const edgeStyle = {
-    "--edge-opacity": (0.42 + Math.max(0.18, meter) * 0.58).toFixed(3),
-    "--edge-scale": (0.28 + Math.max(0.18, meter) * 0.72).toFixed(3),
-  } as CSSProperties;
-
+  const stagePresentation = runtimeStagePresentation(
+    stage,
+    runtimeState,
+    interruptionVisible,
+  );
   useEffect(() => {
     if (!stickToBottomRef.current) return;
-    if (scrollFrameRef.current !== null) window.cancelAnimationFrame(scrollFrameRef.current);
+    if (scrollFrameRef.current !== null)
+      window.cancelAnimationFrame(scrollFrameRef.current);
     scrollFrameRef.current = window.requestAnimationFrame(() => {
       scrollFrameRef.current = null;
       const element = scrollRef.current;
@@ -155,16 +156,6 @@ export function ConversationPanel({
       }
     };
   }, [scrollKey]);
-
-  useEffect(() => {
-    if (running) setComposerExpanded(false);
-  }, [running]);
-
-  useEffect(() => {
-    if (!running || !composerExpanded) return;
-    const focusTimer = window.setTimeout(() => inputRef.current?.focus(), 180);
-    return () => window.clearTimeout(focusTimer);
-  }, [composerExpanded, running]);
 
   useEffect(() => {
     if (!interruptionSignal) {
@@ -188,11 +179,14 @@ export function ConversationPanel({
     }, 2_200);
   }, [interruptionSignal]);
 
-  useEffect(() => () => {
-    if (interruptionTimerRef.current !== null) {
-      window.clearTimeout(interruptionTimerRef.current);
-    }
-  }, []);
+  useEffect(
+    () => () => {
+      if (interruptionTimerRef.current !== null) {
+        window.clearTimeout(interruptionTimerRef.current);
+      }
+    },
+    [],
+  );
 
   const submit = (event: FormEvent) => {
     event.preventDefault();
@@ -202,7 +196,6 @@ export function ConversationPanel({
     void onSubmit(value).then(
       () => {
         setText("");
-        setComposerExpanded(false);
       },
       () => undefined,
     );
@@ -215,21 +208,34 @@ export function ConversationPanel({
         ref={scrollRef}
         onScroll={(event) => {
           const element = event.currentTarget;
-          stickToBottomRef.current = element.scrollHeight - element.scrollTop - element.clientHeight < 72;
+          stickToBottomRef.current =
+            element.scrollHeight - element.scrollTop - element.clientHeight <
+            72;
         }}
       >
         {turns.length === 0 && !liveTranscript?.text ? (
           <div className="conversation-empty">
-            <strong>{running ? "可以开始了" : "语音尚未开启"}</strong>
-            <span>{running ? "直接说话，或在下方输入消息。" : "点击右上角开始语音后查看实时对话。"}</span>
+            <Icon name="chat" />
+            <span>
+              {running
+                ? "直接说话，或在下方输入消息。"
+                : "开始语音，开启新对话"}
+            </span>
           </div>
         ) : (
           <div className="message-list">
             {turns.map((turn) => (
-              <ConversationTurn turn={turn} key={`${turn.session_id}-${turn.turn_id}`} />
+              <ConversationTurn
+                turn={turn}
+                onOpenWorker={onOpenWorker}
+                key={`${turn.session_id}-${turn.turn_id}`}
+              />
             ))}
             {liveTranscript?.text && (
-              <article className="message-row user-row live-transcript-row" aria-label="实时语音识别">
+              <article
+                className="message-row user-row live-transcript-row"
+                aria-label="实时语音识别"
+              >
                 <div className="message-content">
                   <StreamingTranscript
                     text={liveTranscript.text}
@@ -242,73 +248,48 @@ export function ConversationPanel({
         )}
       </div>
 
-      <div className={`conversation-dock ${showComposer ? "expanded" : "collapsed"} ${running ? "voice-active" : "voice-inactive"} ${stagePresentation.tone}`}>
-        <div className="conversation-stage" role="status" aria-live="polite">
-          <span className="conversation-stage-copy" key={`${stagePresentation.label}:${stagePresentation.hint}`}>
-            <strong>{stagePresentation.label}</strong>
-            {(!showComposer || !running) && <small>{stagePresentation.hint}</small>}
-          </span>
-          <span className="conversation-stage-actions">
+      <div className="chat-compose-area">
+        <div className="chat-compose-status" role="status">
+          <span>{stagePresentation.label}</span>
+          {canInterrupt && (
             <button
-              className="composer-toggle"
               type="button"
-              onClick={() => setComposerExpanded((value) => !value)}
-              aria-expanded={composerExpanded}
-              aria-label={composerExpanded ? "收起文字输入" : "展开文字输入"}
+              className="ui-button"
+              disabled={pendingCommand !== null}
+              onClick={() => void onInterrupt().catch(() => undefined)}
             >
-              {composerExpanded ? (
-                <svg viewBox="0 0 24 24" aria-hidden="true"><path d="m7 10 5 5 5-5" /></svg>
-              ) : (
-                <svg viewBox="0 0 24 24" aria-hidden="true">
-                  <rect x="3.5" y="5.5" width="17" height="13" rx="3" />
-                  <path d="M7 9h.01M10.3 9h.01M13.7 9h.01M17 9h.01M7 12.2h.01M10.3 12.2h.01M13.7 12.2h.01M17 12.2h.01M8.5 15.3h7" />
-                </svg>
-              )}
-              <span>{composerExpanded ? "收起" : "输入文字"}</span>
+              <Icon name="stop" />
+              打断回复
             </button>
-            {canInterrupt && (
-              <button
-                className="conversation-interrupt"
-                type="button"
-                disabled={pendingCommand !== null}
-                onClick={() => void onInterrupt().catch(() => undefined)}
-              >
-                <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M8 8v8M16 8v8" /></svg>
-                <span>打断</span>
-              </button>
-            )}
-          </span>
+          )}
         </div>
-
-        <form className="composer" onSubmit={submit} aria-hidden={!showComposer}>
-          <input
-            ref={inputRef}
+        <form className="chat-composer" onSubmit={submit}>
+          <textarea
             value={text}
-            onChange={(event) => setText(event.target.value)}
-            onKeyDown={(event) => {
-              if (event.key === "Escape") {
-                setComposerExpanded(false);
-                inputRef.current?.blur();
+            onChange={(e) => setText(e.target.value)}
+            aria-label="消息"
+            placeholder={running ? "发送消息" : "开始语音后可发送消息"}
+            disabled={!running}
+            onKeyDown={(e) => {
+              if (
+                e.key === "Enter" &&
+                !e.shiftKey &&
+                !e.nativeEvent.isComposing
+              ) {
+                e.preventDefault();
+                submit(e);
               }
             }}
-            placeholder={running ? "输入消息…" : "请先开始语音"}
-            disabled={!running}
-            tabIndex={showComposer ? 0 : -1}
-            aria-label="Message"
           />
-          <button type="submit" disabled={!running || !text.trim() || pendingCommand !== null} tabIndex={showComposer ? 0 : -1} aria-label="Send message">
-            <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 19V5M6.5 10.5 12 5l5.5 5.5" /></svg>
+          <button
+            className="send-button"
+            type="submit"
+            disabled={!running || !text.trim() || pendingCommand !== null}
+            aria-label="发送消息"
+          >
+            <Icon name="send" />
           </button>
         </form>
-
-        <span
-          className="conversation-ambient-edge"
-          style={edgeStyle}
-          aria-label={`麦克风输入电平 ${Math.round(meter * 100)}%`}
-        >
-          <i className="ambient-edge-soft" aria-hidden="true" />
-          <i className="ambient-edge-core" aria-hidden="true" />
-        </span>
       </div>
     </section>
   );

@@ -86,6 +86,7 @@ function appendLog(
 
 function shouldLog(event: RuntimeEventMessage): boolean {
   switch (event.type) {
+    case "worker.text":
     case "audio.input_level":
     case "assistant.text.delta":
       return false;
@@ -311,9 +312,14 @@ function applyEvent(state: RuntimeState, event: RuntimeEventMessage): RuntimeSta
   if (event.type === "worker.state") {
     const child = data.child as Worker;
     workers = [...workers.filter((w) => w.task_id !== child.task_id), child];
-  } else if (event.type === "worker.event") {
+  } else if (event.type === "worker.text") {
     workers = workers.map((w) => w.task_id === data.task_id
-      ? {...w, trace: [...w.trace, data.event as Worker["trace"][number]]} : w);
+      ? {...w, run_id: data.run_id as string,
+         live_text: (data.reset ? "" : w.live_text) + String(data.delta)} : w);
+  } else if (event.type === "worker.tool") {
+    const tool = data.tool as Worker["tools"][string];
+    workers = workers.map((w) => w.task_id === data.task_id
+      ? {...w, run_id: data.run_id as string, tools: {...w.tools, [tool.call_id]: tool}} : w);
   }
   if (event.type === "realtime.update") {
     turns = data.turns as Turn[];

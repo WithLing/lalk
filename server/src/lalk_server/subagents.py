@@ -28,7 +28,8 @@ class Child:
     status: str = "pending"
     run_id: str = ""
     result: str = ""
-    trace: list[dict[str, Any]] = field(default_factory=list)
+    tools: dict[str, dict[str, Any]] = field(default_factory=dict)
+    live_text: str = ""
 
 
 @dataclass
@@ -48,7 +49,21 @@ class SubagentSessions:
         self.directory = directory
         self._path = directory / "tasks.json"
         stored = load_json(self._path) or {}
-        self.children = {c["task_id"]: Child(**c) for c in stored.get("children", [])}
+        self.children: dict[str, Child] = {}
+        self._legacy_trace = False
+        for data in stored.get("children", []):
+            self._legacy_trace |= "trace" in data
+            trace = data.pop("trace", [])
+            child = Child(**data)
+            for event in trace:
+                self._update_tool(
+                    child,
+                    event["kind"],
+                    event.get("payload", {}),
+                    event.get("run_id", ""),
+                )
+            child.live_text = ""
+            self.children[child.task_id] = child
         for child in self.children.values():
             if child.status in ("pending", "running"):
                 child.status = "interrupted"
@@ -60,6 +75,39 @@ class SubagentSessions:
         self._save_lock = asyncio.Lock()
         self._delivery_lock = asyncio.Lock()
         self._config: dict[str, Any] = {}
+
+    async def compact_legacy_storage(self) -> None:
+        """Discard obsolete raw events without touching conversation history."""
+        if self._legacy_trace:
+            await self._save()
+            self._legacy_trace = False
+
+    @staticmethod
+    def _update_tool(
+        child: Child, kind: str, payload: dict[str, Any], run_id: str
+    ) -> dict[str, Any] | None:
+        if kind == "tool.call.started":
+            call = payload["tool_call"]
+            tool = {
+                "call_id": call["call_id"],
+                "name": call["name"],
+                "arguments": call["arguments"],
+                "state": "running",
+                "elapsed_ms": None,
+                "run_id": run_id,
+            }
+            child.tools[tool["call_id"]] = tool
+            return tool
+        if kind == "tool.call.finished":
+            call_id = payload["tool_result"]["tool_call_id"]
+            tool = child.tools.get(call_id)
+            if tool is not None:
+                tool["state"] = "failed" if payload.get("ok") is False else "succeeded"
+                tool["elapsed_ms"] = payload.get("duration_s", 0) * 1000
+                if payload.get("file_changes"):
+                    tool["file_changes"] = payload["file_changes"]
+            return tool
+        return None
 
     @property
     def busy(self) -> bool:
@@ -254,24 +302,49 @@ class SubagentSessions:
                 self._publish({"type": "worker.state", "child": asdict(child)})
                 try:
                     await self._save()
+                    text_buffer: list[str] = []
+                    last_text_sent = time.monotonic()
                     async for event in stream:
                         child.run_id = event.run_id
-                        data = asdict(event)
-                        # Request bodies duplicate the managed session history.
-                        if event.kind in (
-                            "model.request.started",
-                            "turn.context_built",
-                        ):
-                            data["payload"] = {}
-                        child.trace.append(data)
-                        self._publish(
-                            {
-                                "type": "worker.event",
-                                "task_id": child.task_id,
-                                "parent_id": child.parent_id,
-                                "event": data,
-                            }
-                        )
+                        kind, payload = event.kind, event.payload
+                        if kind in ("model.request.started", "model.response.finished"):
+                            child.live_text = ""
+                            text_buffer.clear()
+                            self._publish(
+                                {
+                                    "type": "worker.text",
+                                    "task_id": child.task_id,
+                                    "run_id": child.run_id,
+                                    "reset": True,
+                                    "delta": "",
+                                }
+                            )
+                        elif kind == "model.stream.content_delta":
+                            delta = payload.get("delta", "")
+                            child.live_text += delta
+                            text_buffer.append(delta)
+                            if time.monotonic() - last_text_sent >= 0.1:
+                                self._publish(
+                                    {
+                                        "type": "worker.text",
+                                        "task_id": child.task_id,
+                                        "run_id": child.run_id,
+                                        "delta": "".join(text_buffer),
+                                    }
+                                )
+                                text_buffer.clear()
+                                last_text_sent = time.monotonic()
+                        elif kind in ("tool.call.started", "tool.call.finished"):
+                            tool = self._update_tool(child, kind, payload, event.run_id)
+                            if tool is not None:
+                                self._publish(
+                                    {
+                                        "type": "worker.tool",
+                                        "task_id": child.task_id,
+                                        "run_id": child.run_id,
+                                        "tool": dict(tool),
+                                    }
+                                )
                     result = await stream.result()
                     child.status = "failed" if result.error else "completed"
                     child.result = (
@@ -296,6 +369,7 @@ class SubagentSessions:
             await self._save()
             raise
         finally:
+            child.live_text = ""
             self._scope.reset(token)
             self._publish({"type": "worker.state", "child": asdict(child)})
 
@@ -310,22 +384,6 @@ class SubagentSessions:
 
     async def _report(self, child: Child, kind: str, content: str, reply: bool) -> None:
         message = BackgroundMessage(child.task_id, child.run_id, kind, content, reply)
-        event = {
-            "kind": "worker.report",
-            "run_id": child.run_id,
-            "session_id": child.task_id,
-            "timestamp": time.time(),
-            "payload": asdict(message),
-        }
-        child.trace.append(event)
-        self._publish(
-            {
-                "type": "worker.event",
-                "task_id": child.task_id,
-                "parent_id": child.parent_id,
-                "event": event,
-            }
-        )
         self.reports.append({"parent_id": child.parent_id, "message": asdict(message)})
         await self._save()
         await self.flush(child.parent_id)
@@ -383,7 +441,10 @@ class SubagentSessions:
             await save_json(
                 self._path,
                 {
-                    "children": [asdict(c) for c in self.children.values()],
+                    "children": [
+                        {k: v for k, v in asdict(c).items() if k != "live_text"}
+                        for c in self.children.values()
+                    ],
                     "reports": list(self.reports),
                 },
             )

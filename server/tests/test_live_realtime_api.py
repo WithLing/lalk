@@ -224,7 +224,7 @@ async def test_live_server_conversation_worker_restart_and_interrupt(
         await client.command("session.stop")
         child = await client.workers_finished(task_id)
         assert "sea952" in child["result"]
-        assert any(e["kind"] == "tool.call.started" for e in child["trace"])
+        assert child["tools"]
         history = await client.get(f"/api/workers/{task_id}")
         assert "sea952" in json.dumps(history["messages"])
         assert (await client.get("/health"))["runtime_state"] == "idle"

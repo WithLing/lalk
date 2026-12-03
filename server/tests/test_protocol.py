@@ -422,6 +422,43 @@ def test_realtime_voice_returns_to_listening_after_final_transcript(transcript_a
     assert view.turns[0]["user_text"] == "三加四"
 
 
+def test_worker_projection_keeps_current_text_and_one_record_per_tool():
+    view = RuntimeView("running")
+    view.worker_event(
+        {
+            "type": "worker.state",
+            "child": {"task_id": "t", "tools": {}, "live_text": ""},
+        }
+    )
+    for delta in ("hello", " world"):
+        view.worker_event(
+            {"type": "worker.text", "task_id": "t", "run_id": "r", "delta": delta}
+        )
+    assert view.snapshot()["workers"][0]["live_text"] == "hello world"
+    for state in ("running", "succeeded"):
+        view.worker_event(
+            {
+                "type": "worker.tool",
+                "task_id": "t",
+                "run_id": "r",
+                "tool": {"call_id": "c", "state": state},
+            }
+        )
+    worker = view.snapshot()["workers"][0]
+    assert worker["tools"] == {"c": {"call_id": "c", "state": "succeeded"}}
+    assert "trace" not in worker
+    view.worker_event(
+        {
+            "type": "worker.text",
+            "task_id": "t",
+            "run_id": "r",
+            "delta": "",
+            "reset": True,
+        }
+    )
+    assert view.snapshot()["workers"][0]["live_text"] == ""
+
+
 def test_late_realtime_transcript_moves_preview_into_one_user_message():
     view = RuntimeView("running")
     view.realtime_mode = True

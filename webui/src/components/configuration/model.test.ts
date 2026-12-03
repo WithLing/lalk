@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest";
 import {
   DEFAULT_CONFIG,
+  createContextRows,
   generationControlsFromConfig,
   mergeAgentPersonalization,
   mergeGenerationConfig,
@@ -46,21 +47,19 @@ describe("default model configuration", () => {
     expect(DEFAULT_CONFIG.turn_detection.incomplete_timeout_ms).toBe(3000);
   });
 
-  it("keeps personalization disabled and omits its content by default", () => {
-    expect(DEFAULT_CONFIG.personalization_enabled).toBe(false);
+  it("omits custom content and the obsolete flag by default", () => {
+    expect(DEFAULT_CONFIG).not.toHaveProperty("personalization_enabled");
+    expect(createContextRows({})).toEqual([]);
     expect(DEFAULT_CONFIG.bumblehive.agent).toEqual({});
   });
 });
 
 describe("agent personalization", () => {
-  it("writes personalization content when enabled", () => {
+  it("writes supplied content independently of any toggle", () => {
     expect(
-      mergeAgentPersonalization(
-        { tool_names: ["weather"] },
-        true,
-        "Be concise.",
-        { company: "Lalk" },
-      ),
+      mergeAgentPersonalization({ tool_names: ["weather"] }, "Be concise.", {
+        company: "Lalk",
+      }),
     ).toEqual({
       tool_names: ["weather"],
       instructions: "Be concise.",
@@ -68,7 +67,7 @@ describe("agent personalization", () => {
     });
   });
 
-  it("removes personalization content when disabled", () => {
+  it("removes cleared content while keeping unrelated fields", () => {
     expect(
       mergeAgentPersonalization(
         {
@@ -76,9 +75,8 @@ describe("agent personalization", () => {
           instructions: "Old instructions",
           dynamic_context: { company: "Old company" },
         },
-        false,
-        "Unsaved instructions",
-        { company: "Unsaved company" },
+        "  ",
+        {},
       ),
     ).toEqual({ tool_names: ["weather"] });
   });
@@ -88,13 +86,13 @@ describe("generation controls", () => {
   it.each([undefined, "enabled", "disabled"])(
     "omits the enabled switch when the saved type is %s",
     (type) => {
-      const generation = type
-        ? { extra_body: { thinking: { type } } }
-        : {};
-      expect(mergeGenerationConfig(generation, {
-        thinkingEnabled: true,
-        reasoningEffort: "",
-      })).toEqual({});
+      const generation = type ? { extra_body: { thinking: { type } } } : {};
+      expect(
+        mergeGenerationConfig(generation, {
+          thinkingEnabled: true,
+          reasoningEffort: "",
+        }),
+      ).toEqual({});
     },
   );
 
@@ -135,10 +133,13 @@ describe("generation controls", () => {
 
   it("passes through a provider-specific reasoning effort", () => {
     expect(
-      mergeGenerationConfig({}, {
-        thinkingEnabled: true,
-        reasoningEffort: "provider-balanced",
-      }),
+      mergeGenerationConfig(
+        {},
+        {
+          thinkingEnabled: true,
+          reasoningEffort: "provider-balanced",
+        },
+      ),
     ).toEqual({
       reasoning_effort: "provider-balanced",
     });
@@ -160,10 +161,13 @@ describe("generation controls", () => {
 
   it("does not send reasoning effort while thinking is disabled", () => {
     expect(
-      mergeGenerationConfig({}, {
-        thinkingEnabled: false,
-        reasoningEffort: "provider-balanced",
-      }),
+      mergeGenerationConfig(
+        {},
+        {
+          thinkingEnabled: false,
+          reasoningEffort: "provider-balanced",
+        },
+      ),
     ).toEqual({
       extra_body: { thinking: { type: "disabled" } },
     });
@@ -186,10 +190,7 @@ describe("voice resource selection", () => {
 
   it("does not copy a saved platform voice into the clone field", () => {
     expect(
-      voiceIdsFromSavedConfig(
-        "zh_female_vv_uranus_bigtts",
-        "seed-tts-2.0",
-      ),
+      voiceIdsFromSavedConfig("zh_female_vv_uranus_bigtts", "seed-tts-2.0"),
     ).toEqual({
       platform: "zh_female_vv_uranus_bigtts",
       clone: "",

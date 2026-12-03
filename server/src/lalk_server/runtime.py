@@ -288,6 +288,7 @@ class RuntimeController:
     async def start_background(self) -> None:
         """Start services that must outlive individual voice sessions."""
 
+        await self.subagents.compact_legacy_storage()
         await self.proactive.start()
 
     async def close(self) -> None:

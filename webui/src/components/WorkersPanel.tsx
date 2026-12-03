@@ -1,58 +1,207 @@
-import { useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import { cancelWorker, getWorkerHistory } from "../api/http";
 import type { Worker } from "../runtime/contracts";
+import { ConversationMessage, MessageParts } from "./ConversationMessage";
+import { Icon } from "./DesktopUI";
+import { workerMessages } from "./worker-messages";
 
 const statusLabels: Record<string, string> = {
-  pending: "已受理", running: "执行中", completed: "本轮完成",
-  failed: "失败", cancelled: "已取消", interrupted: "已中断",
+  pending: "已受理",
+  running: "执行中",
+  completed: "本轮完成",
+  failed: "失败",
+  cancelled: "已取消",
+  interrupted: "已中断",
 };
-
-export function WorkersPanel({ workers }: { workers: Worker[] }) {
-  const [history, setHistory] = useState<Record<string, unknown[]>>({});
-  const [error, setError] = useState("");
-
-  async function showHistory(taskId: string) {
-    try {
-      const result = await getWorkerHistory(taskId);
-      setHistory((current) => ({ ...current, [taskId]: result.messages }));
-      setError("");
-    } catch (e) { setError(String(e)); }
-  }
-
-  async function cancel(taskId: string) {
-    try {
-      await cancelWorker(taskId);
-      setError("");
-    } catch (e) { setError(String(e)); }
-  }
-
-  if (!workers.length) return null;
+export function WorkersPanel({
+  workers,
+  selected,
+  onSelect,
+  onClose,
+}: {
+  workers: Worker[];
+  selected: string | null;
+  onSelect: (id: string | null) => void;
+  onClose: () => void;
+}) {
+  const worker = workers.find((w) => w.task_id === selected);
   return (
-    <section aria-label="后台任务" className="workers-panel">
-      <h3>后台任务</h3>
-      {error && <p role="alert">{error}</p>}
-      {workers.map((worker) => (
-        <details key={worker.task_id}>
-          <summary>{worker.title} · {statusLabels[worker.status] ?? worker.status}</summary>
-          <small>任务 {worker.task_id}</small>
-          <p>{worker.result}</p>
-          <button onClick={() => void showHistory(worker.task_id)}>查看会话历史</button>
-          {["pending", "running"].includes(worker.status) && (
-            <button onClick={() => void cancel(worker.task_id)}>取消任务</button>
-          )}
-          <p>在对话中提及此任务即可追加要求，沿原历史继续。</p>
-          <details>
-            <summary>执行记录（{worker.trace.length}）</summary>
-            {worker.trace.map((event, i) => (
-              <details key={i}>
-                <summary>{event.kind}</summary>
-                <pre>{JSON.stringify(event.payload, null, 2)}</pre>
-              </details>
-            ))}
-          </details>
-          {history[worker.task_id] && <pre>{JSON.stringify(history[worker.task_id], null, 2)}</pre>}
-        </details>
-      ))}
-    </section>
+    <aside className="desktop-sidebar" aria-label="子 Agent">
+      <header className="side-heading">
+        {selected && (
+          <button
+            className="ui-icon"
+            aria-label="返回子 Agent 列表"
+            onClick={() => onSelect(null)}
+          >
+            <Icon name="back" />
+          </button>
+        )}
+        <strong>{worker?.title ?? "子 Agent"}</strong>
+        {!selected && <span className="ui-tag">{workers.length}</span>}
+        <button className="ui-icon" aria-label="关闭侧栏" onClick={onClose}>
+          <Icon name="close" />
+        </button>
+      </header>
+      {selected ? (
+        worker ? (
+          <WorkerConversation key={worker.task_id} worker={worker} />
+        ) : (
+          <div className="side-empty">正在等待任务信息…</div>
+        )
+      ) : (
+        <>
+          <p className="list-label">当前对话中的任务</p>
+          <div className="worker-list">
+            {workers.length ? (
+              workers.map((w) => (
+                <button
+                  className="worker-list-row"
+                  key={w.task_id}
+                  onClick={() => onSelect(w.task_id)}
+                >
+                  <span className="worker-list-icon">
+                    <Icon name="chat" />
+                  </span>
+                  <span>
+                    <strong>{w.title}</strong>
+                    <small>
+                      <i
+                        className={`status-dot ${w.status === "running" ? "connected" : ""}`}
+                      />
+                      {statusLabels[w.status] ?? w.status}
+                    </small>
+                  </span>
+                  <Icon name="arrow" />
+                </button>
+              ))
+            ) : (
+              <div className="side-empty">当前还没有后台任务。</div>
+            )}
+          </div>
+        </>
+      )}
+    </aside>
+  );
+}
+
+function WorkerConversation({ worker }: { worker: Worker }) {
+  const [history, setHistory] = useState<unknown[]>([]);
+  const [loading, setLoading] = useState(true);
+  const [error, setError] = useState("");
+  const [retry, setRetry] = useState(0);
+  const [cancelling, setCancelling] = useState(false);
+  const scroll = useRef<HTMLDivElement>(null);
+  const follow = useRef(true);
+  const active = worker.status === "pending" || worker.status === "running";
+  useEffect(() => {
+    let disposed = false;
+    let timer: ReturnType<typeof setTimeout>;
+    const load = async () => {
+      try {
+        const response = await getWorkerHistory(worker.task_id);
+        if (!disposed) {
+          setHistory(response.messages);
+          setError("");
+        }
+      } catch (e) {
+        if (!disposed)
+          setError(e instanceof Error ? e.message : "读取子会话失败");
+      } finally {
+        if (!disposed) {
+          setLoading(false);
+          if (active) timer = setTimeout(() => void load(), 1000);
+        }
+      }
+    };
+    void load();
+    return () => {
+      disposed = true;
+      clearTimeout(timer);
+    };
+  }, [worker.task_id, worker.status, worker.run_id, active, retry]);
+  const messages = useMemo(() => workerMessages(history, worker), [history, worker]);
+  useEffect(() => {
+    if (follow.current && scroll.current)
+      scroll.current.scrollTop = scroll.current.scrollHeight;
+  }, [history, worker.tools, worker.live_text]);
+  const cancel = async () => {
+    setCancelling(true);
+    try {
+      await cancelWorker(worker.task_id);
+      setError("");
+    } catch (e) {
+      setError(e instanceof Error ? e.message : "取消任务失败");
+    } finally {
+      setCancelling(false);
+    }
+  };
+  return (
+    <>
+      <div className="side-info">
+        <span>
+          <i className={`status-dot ${active ? "connected" : ""}`} />
+          {statusLabels[worker.status] ?? worker.status}
+        </span>
+        {active && (
+          <button
+            className="ui-button"
+            disabled={cancelling}
+            onClick={() => void cancel()}
+          >
+            {cancelling ? "取消中…" : "取消任务"}
+          </button>
+        )}
+      </div>
+      {error && (
+        <div className="settings-error" role="alert">
+          {error}
+          <button className="ui-button" onClick={() => setRetry((r) => r + 1)}>
+            重试
+          </button>
+        </div>
+      )}
+      <div
+        className="worker-messages"
+        ref={scroll}
+        onScroll={(e) => {
+          const el = e.currentTarget;
+          follow.current =
+            el.scrollHeight - el.scrollTop - el.clientHeight < 72;
+        }}
+      >
+        {loading && <p className="side-empty">正在读取对话…</p>}
+        {messages.map((message, index) => (
+          <div key={index}>
+            {message.role === "Router" ? (
+              <ConversationMessage
+                role="Router"
+                text={message.parts
+                  .filter((p) => p.type === "text")
+                  .map((p) => p.text)
+                  .join("\n")}
+              />
+            ) : (
+              <MessageParts
+                parts={message.parts}
+                role="Worker"
+                streaming={message.streaming}
+              />
+            )}
+          </div>
+        ))}
+        {!loading && messages.length === 0 && (
+          <div className="side-empty">
+            {worker.result || (active ? "正在准备任务…" : "暂无对话记录")}
+          </div>
+        )}
+        {worker.status === "failed" && (
+          <p className="settings-error">{worker.result}</p>
+        )}
+      </div>
+      <footer className="side-footer">
+        在主对话中补充要求，Router 会继续协调这个任务。
+      </footer>
+    </>
   );
 }

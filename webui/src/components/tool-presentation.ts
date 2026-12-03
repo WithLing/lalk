@@ -12,6 +12,16 @@ export interface ToolPresentation {
 const MUTATION_TOOLS = new Set(["write_file", "edit_file", "apply_patch"]);
 
 const BUILTIN_TOOL_COPY: Record<string, ToolCopy> = {
+  sub_agent: {
+    running: "正在委派任务",
+    succeeded: "已委派后台任务",
+    failed: "任务委派失败",
+  },
+  send_message: {
+    running: "正在发送消息",
+    succeeded: "已发送消息",
+    failed: "消息发送失败",
+  },
   read_file: {
     running: "正在读取文件",
     succeeded: "已读取文件",

@@ -5,6 +5,4 @@
 @import "./styles/mode-snapshot.css";
 @import "./styles/proactive.css";
 
-.workers-panel { padding: 12px 20px; max-height: 320px; overflow: auto; }
-.workers-panel details { margin-block: 8px; }
-.workers-panel pre { white-space: pre-wrap; overflow-wrap: anywhere; }
+@import "./styles/desktop.css";

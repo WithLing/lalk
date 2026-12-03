@@ -15,7 +15,6 @@ export interface AgentModePreset {
 }
 
 export interface GeneralModeSnapshot {
-  personalization_enabled: boolean;
   opening_enabled: boolean;
   inactivity_policy: AppConfig["inactivity_policy"];
   interruption?: AppConfig["interruption"];
@@ -157,7 +156,6 @@ function mergeThinkingMode(
 
 export function captureGeneralMode(config: AppConfig): GeneralModeSnapshot {
   return {
-    personalization_enabled: config.personalization_enabled,
     opening_enabled: config.opening_enabled,
     inactivity_policy: config.inactivity_policy,
     interruption: { ...config.interruption },
@@ -211,7 +209,6 @@ export function applyAgentMode(
     if (generalSnapshot === null) return config;
     return {
       ...config,
-      personalization_enabled: generalSnapshot.personalization_enabled,
       opening_enabled: generalSnapshot.opening_enabled,
       inactivity_policy: generalSnapshot.inactivity_policy,
       interruption: generalSnapshot.interruption
@@ -230,7 +227,6 @@ export function applyAgentMode(
   const preset = MODE_PRESETS[mode];
   return {
     ...config,
-    personalization_enabled: preset.personalizationEnabled,
     opening_enabled: preset.openingEnabled,
     inactivity_policy: { ...preset.inactivityPolicy },
     interruption: {

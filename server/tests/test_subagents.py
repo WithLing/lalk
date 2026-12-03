@@ -1,6 +1,7 @@
 """Real Bumblehive sessions with a deterministic provider, no cloud or microphone."""
 
 import asyncio
+import json
 
 import pytest
 from bumblehive.protocols import ToolCall
@@ -22,7 +23,7 @@ def configuration(tmp_path):
     }
 
 
-async def test_parallel_steer_parent_message_trace_and_persistent_continuation(
+async def test_parallel_steer_parent_message_and_persistent_continuation(
     monkeypatch, tmp_path
 ):
     entered, release = asyncio.Event(), asyncio.Event()
@@ -83,7 +84,7 @@ async def test_parallel_steer_parent_message_trace_and_persistent_continuation(
         assert service.children[b].result == "result beta"
         assert any(m.request_reply and m.kind == "message" for _, m in reports)
         assert any(
-            e["type"] == "worker.event" and e["event"]["kind"] == "tool.call.started"
+            e["type"] == "worker.tool" and e["tool"]["state"] == "running"
             for e in events
         )
         assert "Android" in str(await service.history("parent", a))
@@ -283,7 +284,8 @@ async def test_router_reuses_read_tools_and_worker_can_write(monkeypatch, tmp_pa
         assert service.children[task].status == "completed"
         assert (tmp_path / "worker-output.txt").read_text() == "worker wrote this"
         assert any(
-            e["kind"] == "tool.call.finished" for e in service.children[task].trace
+            tool["state"] == "succeeded"
+            for tool in service.children[task].tools.values()
         )
         assert "write_file" in str(await service.history("parent", task))
         await service.configure(
@@ -296,3 +298,85 @@ async def test_router_reuses_read_tools_and_worker_can_write(monkeypatch, tmp_pa
         }
     finally:
         await service.close()
+
+
+async def test_stream_is_coalesced_and_legacy_trace_is_removed(monkeypatch, tmp_path):
+    class Provider(ModelProvider):
+        def __init__(self, **kwargs):
+            pass
+
+        async def generate(self, request):
+            return ModelResponse(content="x" * 1000)
+
+        async def generate_stream(self, request, *, callbacks=None):
+            # One real stream with many tokens, not a retained event history.
+            await asyncio.sleep(0.12)
+            for _ in range(1000):
+                await callbacks.on_content_delta("x")
+            return await self.generate(request)
+
+        async def close(self):
+            pass
+
+    monkeypatch.setattr(manager, "OpenAIChatCompletionsProvider", Provider)
+    events = []
+
+    async def deliver(parent, message):
+        return True
+
+    service = SubagentSessions(tmp_path / "children", events.append, deliver)
+    await service.configure(configuration(tmp_path))
+    try:
+        task = (await service.submit("parent", "stream", "write"))["task_id"]
+        await eventually(lambda: not service.busy)
+        assert service.children[task].result == "x" * 1000
+        text_events = [e for e in events if e["type"] == "worker.text" and e["delta"]]
+        assert 0 < len(text_events) < 20
+        assert all(e["type"] != "worker.event" for e in events)
+        history = await service.history("parent", task)
+        assert any(m.get("content") == "x" * 1000 for m in history)
+        path = tmp_path / "children" / "tasks.json"
+        stored = json.loads(path.read_text())
+        child = stored["children"][0]
+        assert "trace" not in child and "live_text" not in child
+    finally:
+        await service.close()
+
+    # Old installations keep the normal conversation and compact tool details,
+    # while removing thousands of redundant raw events on the next startup.
+    child["trace"] = [
+        {"kind": "model.stream.content_delta", "payload": {"delta": "x"}}
+        for _ in range(1000)
+    ] + [
+        {
+            "kind": "tool.call.started",
+            "run_id": "old",
+            "payload": {
+                "tool_call": {
+                    "call_id": "c",
+                    "name": "read_file",
+                    "arguments": {"path": "a"},
+                }
+            },
+        },
+        {
+            "kind": "tool.call.finished",
+            "run_id": "old",
+            "payload": {
+                "tool_result": {"tool_call_id": "c", "content": "large output"},
+                "ok": True,
+                "duration_s": 0.2,
+            },
+        },
+    ]
+    path.write_text(json.dumps(stored))
+    restored = SubagentSessions(tmp_path / "children", events.append, deliver)
+    await restored.compact_legacy_storage()
+    compact = json.loads(path.read_text())["children"][0]
+    assert "trace" not in compact and "live_text" not in compact
+    assert compact["tools"]["c"]["state"] == "succeeded"
+    assert compact["tools"]["c"]["elapsed_ms"] == 200
+    assert "content" not in compact["tools"]["c"]
+    assert await restored.history("parent", task) == history
+    assert "trace" not in restored.snapshot("parent")[0]
+    await restored.close()
