@@ -34,7 +34,7 @@
       "sidecar/lalk-server/": "sidecar/lalk-server/"
     },
     "macOS": {
-      "minimumSystemVersion": "14.0",
+      "minimumSystemVersion": "15.0",
       "entitlements": "Entitlements.plist",
       "exceptionDomain": null,
       "frameworks": [],

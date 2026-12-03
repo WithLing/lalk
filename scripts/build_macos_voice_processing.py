@@ -16,7 +16,7 @@ OUTPUT = (
     / "libLalkVoiceIO.dylib"
 )
 BUILD_DIR = PROJECT_ROOT / "build" / "macos_voice_processing"
-MACOS_DEPLOYMENT_TARGET = "14.0"
+MACOS_DEPLOYMENT_TARGET = "15.0"
 ARCHITECTURES = ("arm64", "x86_64")
 
 
