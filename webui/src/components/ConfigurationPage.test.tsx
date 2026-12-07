@@ -118,7 +118,7 @@ it("restores pipeline collaboration with separate Router and Worker settings", a
       agent: { instructions: "worker preference", dynamic_context: { Project: "project" } },
     },
   });
-  for (const text of ["Router 补充提示词", "router preference", "后台 Agent 全局信息", "fast-router", "worker-model", "Router + Worker", "语音识别", "语音合成"])
+  for (const text of ["Router 补充提示词", "router preference", "后台 Agent 全局信息", "fast-router", "worker-model", "Multi", "语音识别", "语音合成"])
     expect(markup).toContain(text);
   expect(markup).not.toContain("worker preference");
 });

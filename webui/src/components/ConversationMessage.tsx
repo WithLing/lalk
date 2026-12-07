@@ -68,7 +68,7 @@ export function MessageParts({
                 onClick={() => onOpenWorker(taskId!)}
               >
                 <Icon name="tasks" />
-                <span>查看子 Agent 对话</span>
+                <span>查看Sub Agent 对话</span>
                 <Icon name="arrow" />
               </button>
             )}

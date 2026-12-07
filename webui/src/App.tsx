@@ -120,7 +120,7 @@ export default function App() {
                 className={`status-dot ${state.connection === "ready" ? "connected" : ""}`}
               />
               <span>
-                {config?.mode === "realtime" ? "Realtime + Worker" : "联级模式"}
+                {config?.mode === "realtime" ? "Realtime" : "Pipeline"}
               </span>
               <small>
                 {
@@ -151,7 +151,7 @@ export default function App() {
                 }}
               >
                 <Icon name="tasks" />
-                <span>子 Agent</span>
+                <span>Sub Agent</span>
                 <span className="ui-tag">{state.workers.length}</span>
               </button>
               <button className="ui-button" onClick={() => setView("settings")}>

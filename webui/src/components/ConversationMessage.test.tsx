@@ -43,7 +43,7 @@ it("links a completed delegation tool to its worker without claiming the task is
   );
   expect(markup).toContain('aria-expanded="false"');
   expect(markup).toContain("已委派后台任务");
-  expect(markup).toContain("查看子 Agent 对话");
+  expect(markup).toContain("查看Sub Agent 对话");
 });
 
 

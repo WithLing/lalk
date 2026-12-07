@@ -37,18 +37,18 @@ export function WorkersPanel({
 }) {
   const worker = workers.find((w) => w.task_id === selected);
   return (
-    <aside className="desktop-sidebar" aria-label="子 Agent">
+    <aside className="desktop-sidebar" aria-label="Sub Agent">
       <header className="side-heading">
         {selected && (
           <button
             className="ui-icon"
-            aria-label="返回子 Agent 列表"
+            aria-label="返回Sub Agent 列表"
             onClick={() => onSelect(null)}
           >
             <Icon name="back" />
           </button>
         )}
-        <strong>{worker?.title ?? "子 Agent"}</strong>
+        <strong>{worker?.title ?? "Sub Agent"}</strong>
         {!selected && <span className="ui-tag">{workers.length}</span>}
         <button className="ui-icon" aria-label="关闭侧栏" onClick={onClose}>
           <Icon name="close" />

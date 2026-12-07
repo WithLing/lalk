@@ -703,13 +703,13 @@ export function ConfigurationPage({
                 aria-pressed={mode === "pipeline"}
                 onClick={() => changeAgent(() => setMode("pipeline"))}
               >
-                联级模式
+                Pipeline
               </button>
               <button
                 aria-pressed={mode === "realtime"}
                 onClick={() => changeAgent(() => setMode("realtime"))}
               >
-                Realtime + Worker
+                Realtime
               </button>
             </div>
           </section>
@@ -746,10 +746,10 @@ export function ConfigurationPage({
               )}
               <section className="settings-group">
                 <strong>任务执行方式</strong>
-                <p>由当前 Agent 执行，或交给后台 Worker。</p>
+                <p>Single 由当前 Agent 执行；Multi 由 Router 分发给 Sub Agent。</p>
                 <div className="mode-segment">
-                  <button aria-pressed={!pipelineRouterEnabled} onClick={() => changeAgent(() => setPipelineRouterEnabled(false))}>单 Agent</button>
-                  <button aria-pressed={pipelineRouterEnabled} onClick={() => changeAgent(() => setPipelineRouterEnabled(true))}>Router + Worker</button>
+                  <button aria-pressed={!pipelineRouterEnabled} onClick={() => changeAgent(() => setPipelineRouterEnabled(false))}>Single</button>
+                  <button aria-pressed={pipelineRouterEnabled} onClick={() => changeAgent(() => setPipelineRouterEnabled(true))}>Multi</button>
                 </div>
               </section>
               {pipelineRouterEnabled && group("Router", "承接对话、快速查询与任务分发。", asText(routerProvider.model), "router")}
