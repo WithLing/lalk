@@ -1,13 +1,13 @@
-<svg xmlns="http://www.w3.org/2000/svg" width="1440" height="1120" viewBox="0 0 1440 1120"><defs><pattern id="dots" width="20" height="20" patternUnits="userSpaceOnUse"><rect x="9" y="9" width="2" height="2" fill="#e6e6eb"/></pattern><marker id="arrow" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse"><path d="M1 1 L9 5 L1 9" fill="none" stroke="#656574" stroke-width="1.4"/></marker><marker id="purple" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse"><path d="M1 1 L9 5 L1 9" fill="none" stroke="#6c63dc" stroke-width="1.4"/></marker></defs><rect width="1440" height="1120" fill="#fafafa"/><g font-family="PingFang SC, Helvetica Neue, Arial, sans-serif" fill="#171717">
+<svg xmlns="http://www.w3.org/2000/svg" width="1440" height="1280" viewBox="0 0 1440 1280"><defs><pattern id="dots" width="20" height="20" patternUnits="userSpaceOnUse"><rect x="9" y="9" width="2" height="2" fill="#e6e6eb"/></pattern><marker id="arrow" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse"><path d="M1 1 L9 5 L1 9" fill="none" stroke="#656574" stroke-width="1.4"/></marker><marker id="purple" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse"><path d="M1 1 L9 5 L1 9" fill="none" stroke="#6c63dc" stroke-width="1.4"/></marker></defs><rect width="1440" height="1280" fill="#fafafa"/><g font-family="PingFang SC, Helvetica Neue, Arial, sans-serif" fill="#171717">
 <text x="48" y="49" font-size="13" fill="#86848f" font-weight="400" text-anchor="start" font-family="SFMono-Regular, Menlo, monospace">VOICE AGENT / TWO MODES</text>
 <text x="48" y="99" font-size="37" fill="#171717" font-weight="500" text-anchor="start">自然对话，自由构建。</text>
 <text x="1392" y="97" font-size="18" fill="#787680" font-weight="400" text-anchor="end">一套 SDK · 两种对话架构</text>
-<rect x="48" y="136" width="1344" height="426" fill="white" stroke="#d9d9df"/>
-<rect x="48" y="226" width="1344" height="288" fill="url(#dots)" stroke="none"/>
+<rect x="48" y="136" width="1344" height="586" fill="white" stroke="#d9d9df"/>
+<rect x="48" y="226" width="1344" height="448" fill="url(#dots)" stroke="none"/>
 <text x="72" y="169" font-size="12" fill="#86848f" font-weight="400" text-anchor="start" font-family="SFMono-Regular, Menlo, monospace">01 / PIPELINE</text>
-<text x="72" y="205" font-size="25" fill="#171717" font-weight="500" text-anchor="start">联级模式</text>
+<text x="72" y="205" font-size="25" fill="#171717" font-weight="500" text-anchor="start">Pipeline 模式</text>
 <text x="1368" y="203" font-size="18" fill="#73717e" font-weight="400" text-anchor="end">自由组合 ASR、LLM 与 TTS，让每个环节都可控。</text>
-<path d="M48 226 H1392 M48 514 H1392" stroke="#e1e1e6"/>
+<path d="M48 226 H1392 M48 674 H1392" stroke="#e1e1e6"/>
 <rect x="80" y="279" width="174" height="103" fill="#fff" stroke="#bfc0c9"/>
 <text x="98" y="304" font-size="11" fill="#96949e" font-weight="400" text-anchor="start" font-family="SFMono-Regular, Menlo, monospace">INPUT</text>
 <text x="98" y="337" font-size="22" fill="#171717" font-weight="500" text-anchor="start">用户语音</text>
@@ -18,9 +18,9 @@
 <text x="326" y="363" font-size="15" fill="#73717e" font-weight="400" text-anchor="start">语音识别</text>
 <rect x="546" y="279" width="280" height="103" fill="#f2f1ff" stroke="#938be7"/>
 <rect x="552" y="285" width="268" height="91" fill="none" stroke="#dbd8f8"/>
-<text x="564" y="304" font-size="11" fill="#7c74d8" font-weight="400" text-anchor="start" font-family="SFMono-Regular, Menlo, monospace">REASON + ACT</text>
-<text x="564" y="337" font-size="22" fill="#171717" font-weight="500" text-anchor="start">Agent / LLM</text>
-<text x="564" y="363" font-size="15" fill="#73717e" font-weight="400" text-anchor="start">理解、推理与工具调用</text>
+<text x="564" y="304" font-size="11" fill="#7c74d8" font-weight="400" text-anchor="start" font-family="SFMono-Regular, Menlo, monospace">CONVERSATION + TOOLS</text>
+<text x="564" y="337" font-size="22" fill="#171717" font-weight="500" text-anchor="start">Agent / Router</text>
+<text x="564" y="363" font-size="15" fill="#73717e" font-weight="400" text-anchor="start">Single Agent / Multi Router</text>
 <rect x="880" y="279" width="184" height="103" fill="#fff" stroke="#bfc0c9"/>
 <text x="898" y="304" font-size="11" fill="#96949e" font-weight="400" text-anchor="start" font-family="SFMono-Regular, Menlo, monospace">SYNTHESIZE</text>
 <text x="898" y="337" font-size="22" fill="#171717" font-weight="500" text-anchor="start">TTS</text>
@@ -37,12 +37,26 @@
 <rect x="850.0" y="328" width="6" height="6" fill="#b9bac5" stroke="none"/>
 <path d="M1064 331 H1115" fill="none" stroke="#656574" stroke-width="1.6" marker-end="url(#arrow)"/>
 <rect x="1088.0" y="328" width="6" height="6" fill="#b9bac5" stroke="none"/>
-<rect x="586" y="435" width="200" height="48" fill="#fff" stroke="#bfc0c9"/>
-<text x="686" y="465" font-size="18" fill="#171717" font-weight="400" text-anchor="middle">{ }  工具</text>
-<path d="M686 387 V429" fill="none" stroke="#656574" stroke-width="1.6" marker-end="url(#arrow)" marker-start="url(#arrow)"/>
-<text x="72" y="544" font-size="15" fill="#73717e" font-weight="400" text-anchor="start">独立配置与替换</text>
-<text x="490" y="544" font-size="15" fill="#73717e" font-weight="400" text-anchor="start">流式处理</text>
-<text x="950" y="544" font-size="15" fill="#73717e" font-weight="400" text-anchor="start">自然打断</text>
+<path d="M640 387 V420 H485 V479" fill="none" stroke="#656574" stroke-width="1.6" marker-start="url(#arrow)" marker-end="url(#arrow)"/>
+<path d="M730 387 V420 H960 V479" fill="none" stroke="#6c63dc" stroke-width="1.6" marker-start="url(#purple)" marker-end="url(#purple)"/>
+<path d="M960 420 H1220 V479" fill="none" stroke="#6c63dc" stroke-width="1.6" marker-end="url(#purple)"/>
+<text x="375" y="466" font-size="13" fill="#86848f" text-anchor="start">SINGLE</text>
+<text x="850" y="402" font-size="13" fill="#7c74d8" text-anchor="start">MULTI / PARALLEL WORKERS</text>
+<rect x="375" y="485" width="220" height="94" fill="#fff" stroke="#bfc0c9"/>
+<text x="485" y="524" font-size="22" fill="#171717" text-anchor="middle">{ }  工具</text>
+<text x="485" y="554" font-size="15" fill="#73717e" text-anchor="middle">Agent 直接执行</text>
+<rect x="850" y="485" width="220" height="94" fill="#fff" stroke="#bfc0c9"/>
+<text x="960" y="524" font-size="22" fill="#171717" text-anchor="middle">Worker A</text>
+<text x="960" y="554" font-size="15" fill="#73717e" text-anchor="middle">独立会话与任务工具</text>
+<rect x="1110" y="485" width="220" height="94" fill="#fff" stroke="#bfc0c9"/>
+<text x="1220" y="524" font-size="22" fill="#171717" text-anchor="middle">Worker B</text>
+<text x="1220" y="554" font-size="15" fill="#73717e" text-anchor="middle">独立会话与任务工具</text>
+<text x="1090" y="610" font-size="14" fill="#7c74d8" text-anchor="middle">委派 / 补充任务 · 问题 / 结果回传</text>
+<text x="720" y="650" font-size="15" fill="#73717e" text-anchor="middle">Multi 中 Router 调用只读工具，复杂任务异步交给 Worker。</text>
+<text x="72" y="704" font-size="15" fill="#73717e" font-weight="400" text-anchor="start">独立配置与替换</text>
+<text x="490" y="704" font-size="15" fill="#73717e" font-weight="400" text-anchor="start">流式处理</text>
+<text x="950" y="704" font-size="15" fill="#73717e" font-weight="400" text-anchor="start">自然打断</text>
+<g transform="translate(0 160)">
 <rect x="48" y="594" width="1344" height="478" fill="white" stroke="#d9d9df"/>
 <rect x="48" y="684" width="1344" height="340" fill="url(#dots)" stroke="none"/>
 <text x="72" y="627" font-size="12" fill="#86848f" font-weight="400" text-anchor="start" font-family="SFMono-Regular, Menlo, monospace">02 / REALTIME</text>
@@ -86,13 +100,14 @@
 <text x="72" y="1054" font-size="15" fill="#73717e" font-weight="400" text-anchor="start">持续对话</text>
 <text x="490" y="1054" font-size="15" fill="#73717e" font-weight="400" text-anchor="start">异步执行</text>
 <text x="950" y="1054" font-size="15" fill="#73717e" font-weight="400" text-anchor="start">双向通信</text>
+</g>
 <path d="M42 136 H54 M48 130 V142" stroke="#a0a0aa"/>
 <path d="M1386 136 H1398 M1392 130 V142" stroke="#a0a0aa"/>
-<path d="M42 562 H54 M48 556 V568" stroke="#a0a0aa"/>
-<path d="M1386 562 H1398 M1392 556 V568" stroke="#a0a0aa"/>
-<path d="M42 594 H54 M48 588 V600" stroke="#a0a0aa"/>
-<path d="M1386 594 H1398 M1392 588 V600" stroke="#a0a0aa"/>
-<path d="M42 1072 H54 M48 1066 V1078" stroke="#a0a0aa"/>
-<path d="M1386 1072 H1398 M1392 1066 V1078" stroke="#a0a0aa"/>
-<text x="1392" y="1105" font-size="11" fill="#aaa8b0" font-weight="400" text-anchor="end" font-family="SFMono-Regular, Menlo, monospace">CONVERSATION ARCHITECTURE</text>
+<path d="M42 722 H54 M48 716 V728" stroke="#a0a0aa"/>
+<path d="M1386 722 H1398 M1392 716 V728" stroke="#a0a0aa"/>
+<path d="M42 754 H54 M48 748 V760" stroke="#a0a0aa"/>
+<path d="M1386 754 H1398 M1392 748 V760" stroke="#a0a0aa"/>
+<path d="M42 1232 H54 M48 1226 V1238" stroke="#a0a0aa"/>
+<path d="M1386 1232 H1398 M1392 1226 V1238" stroke="#a0a0aa"/>
+<text x="1392" y="1265" font-size="11" fill="#aaa8b0" font-weight="400" text-anchor="end" font-family="SFMono-Regular, Menlo, monospace">CONVERSATION ARCHITECTURE</text>
 </g></svg>

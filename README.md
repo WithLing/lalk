@@ -33,13 +33,15 @@ Python server as a local sidecar and keeps runtime traffic on localhost.
 
 **Pipeline — compose your voice stack.** Combine interchangeable ASR, LLM / Agent,
 and TTS components, with streaming responses and natural interruption handling.
+On desktop, choose Single for direct Agent execution, or Multi for a Router that
+handles conversation and read-only tools while Workers execute tasks asynchronously.
 
 **Realtime — keep talking while work gets done.** A Qwen or OpenAI realtime voice
 model handles conversation and lightweight tools, while background Workers execute
 tasks in parallel. Router and Workers exchange messages to clarify requirements,
 adjust tasks, and report results.
 
-![Pipeline and Realtime architectures: a modular ASR–Agent–TTS pipeline and a realtime voice Router with parallel Workers.](./assets/architecture/conversation-modes-en.svg)
+![Pipeline supports a Single Agent or a Multi Router with Workers; Realtime uses a realtime voice Router with parallel Workers.](./assets/architecture/conversation-modes-en.svg)
 
 Choose either mode in the desktop configuration page. Worker conversations and tool
 activity are available in the desktop interface.

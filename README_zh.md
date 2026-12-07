@@ -29,13 +29,14 @@ Python SDK 采用模块化设计，音频、ASR、VAD、Agent、TTS 和回合检
 
 ## 两种对话模式
 
-**联级模式：灵活组合，精细控制。** 自由组合 ASR、LLM / Agent 与 TTS，
-独立配置和替换每个环节，支持流式回复与自然打断。
+**Pipeline 模式：灵活组合，精细控制。** 自由组合 ASR、LLM / Agent 与 TTS，
+独立配置和替换每个环节，支持流式回复与自然打断。桌面端可选 Single，由 Agent 直接执行；
+也可选 Multi，由 Router 承接对话、调用只读工具，后台 Worker 异步执行任务。
 
 **Realtime 模式：边聊边办，无需等待。** Qwen 或 OpenAI 实时语音模型负责对话与轻量工具调用，
 后台 Worker 并行执行任务。Router 与 Worker 双向通信，支持澄清需求、补充任务和回报结果。
 
-![联级与 Realtime 架构：可组合的 ASR–Agent–TTS 语音管道，以及实时语音 Router 与并行 Worker。](./assets/architecture/conversation-modes-zh.svg)
+![Pipeline 与 Realtime 架构：Pipeline 支持 Single Agent 或 Multi Router 与 Worker；Realtime 使用实时语音 Router 与并行 Worker。](./assets/architecture/conversation-modes-zh.svg)
 
 在桌面端配置页即可切换模式，并可在对话界面查看各 Worker 的对话与工具执行情况。
 
