@@ -206,11 +206,13 @@ class RuntimeView:
         if child is not None:
             self.workers = [c for c in self.workers if c["task_id"] != child["task_id"]]
             self.workers.append(copy.deepcopy(child))
-        elif data["type"] in ("worker.text", "worker.tool"):
+        elif data["type"] in ("worker.text", "worker.tool", "worker.activity"):
             for entry in self.workers:
                 if entry["task_id"] == data["task_id"]:
                     entry["run_id"] = data["run_id"]
-                    if data["type"] == "worker.text":
+                    if data["type"] == "worker.activity":
+                        entry["activity"] = dict(data["activity"])
+                    elif data["type"] == "worker.text":
                         entry["live_text"] = (
                             "" if data.get("reset") else entry.get("live_text", "")
                         ) + data["delta"]

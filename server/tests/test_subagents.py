@@ -332,6 +332,7 @@ async def test_stream_is_coalesced_and_legacy_trace_is_removed(monkeypatch, tmp_
         assert service.children[task].result == "x" * 1000
         text_events = [e for e in events if e["type"] == "worker.text" and e["delta"]]
         assert 0 < len(text_events) < 20
+        assert "".join(e["delta"] for e in text_events) == "x" * 1000
         assert all(e["type"] != "worker.event" for e in events)
         history = await service.history("parent", task)
         assert any(m.get("content") == "x" * 1000 for m in history)
@@ -380,3 +381,83 @@ async def test_stream_is_coalesced_and_legacy_trace_is_removed(monkeypatch, tmp_
     assert await restored.history("parent", task) == history
     assert "trace" not in restored.snapshot("parent")[0]
     await restored.close()
+
+
+async def test_worker_streams_text_and_tool_generation_before_execution(
+    monkeypatch, tmp_path
+):
+    generated, release = asyncio.Event(), asyncio.Event()
+
+    class Provider(ModelProvider):
+        def __init__(self, **kwargs):
+            pass
+
+        async def generate(self, request):
+            raise AssertionError("Expected streaming")
+
+        async def generate_stream(self, request, *, callbacks=None):
+            if any(m.get("role") == "tool" for m in request.messages):
+                await callbacks.on_content_delta("done")
+                return ModelResponse(content="done")
+            await callbacks.on_content_delta("Writing the file.")
+            await callbacks.on_tool_call_delta({
+                "index": 0, "name": "write_file", "call_id": "write",
+                "arguments_delta": '{"path":"generated.txt","content":"',
+            })
+            generated.set()
+            await release.wait()
+            return ModelResponse(
+                content="Writing the file.", finish_reason="tool_calls",
+                tool_calls=[ToolCall("write", "write_file", {
+                    "path": str(tmp_path / "generated.txt"), "content": "verified",
+                })],
+            )
+
+        async def close(self):
+            pass
+
+    monkeypatch.setattr(manager, "OpenAIChatCompletionsProvider", Provider)
+    events = []
+
+    async def deliver(parent, message):
+        return True
+
+    from lalk_server.protocol import RuntimeView
+    view = RuntimeView("idle")
+
+    def publish(event):
+        events.append(event)
+        view.worker_event(event)
+
+    service = SubagentSessions(tmp_path / "children", publish, deliver)
+    config = configuration(tmp_path)
+    config["agent"]["tool_names"] = ["write_file"]
+    await service.configure(config)
+    try:
+        task = (await service.submit("parent", "write", "Write a test file"))["task_id"]
+        await asyncio.wait_for(generated.wait(), 2)
+        await eventually(
+            lambda: service.children[task].activity.get("phase") == "generating_tool"
+        )
+        assert service.busy and not (tmp_path / "generated.txt").exists()
+        assert any(
+            e["type"] == "worker.text" and e.get("delta") == "Writing the file."
+            for e in events
+        )
+        progress = service.children[task].activity
+        assert progress["tool"] == "write_file" and progress["characters"] > 0
+        assert view.snapshot()["workers"][0]["activity"] == progress
+        assert not any(e["type"] == "worker.tool" for e in events)
+        release.set()
+        await eventually(lambda: not service.busy)
+        assert (tmp_path / "generated.txt").read_text() == "verified"
+        assert service.children[task].status == "completed"
+        assert not service.children[task].activity
+        assert any(
+            e["type"] == "worker.activity"
+            and e["activity"]["phase"] == "running_tool"
+            for e in events
+        )
+    finally:
+        release.set()
+        await service.close()

@@ -41,6 +41,7 @@ export function formatEvent(message: RuntimeEventMessage): string {
     case "worker.state": return `后台任务 · ${String((data.child as Record<string, unknown>)?.status ?? "")}`;
     case "worker.tool": return `Worker · ${String((data.tool as Record<string, unknown>)?.name ?? "")} · ${String((data.tool as Record<string, unknown>)?.state ?? "")}`;
     case "worker.text": return "Worker 回复更新";
+    case "worker.activity": return "Worker 生成进度更新";
     case "worker.error": return value(data, "message");
     case "audio.input_level":
       return "Microphone input level updated";

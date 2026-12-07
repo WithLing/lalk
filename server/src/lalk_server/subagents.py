@@ -30,6 +30,7 @@ class Child:
     result: str = ""
     tools: dict[str, dict[str, Any]] = field(default_factory=dict)
     live_text: str = ""
+    activity: dict[str, Any] = field(default_factory=dict)
 
 
 @dataclass
@@ -63,6 +64,7 @@ class SubagentSessions:
                     event.get("run_id", ""),
                 )
             child.live_text = ""
+            child.activity = {}
             self.children[child.task_id] = child
         for child in self.children.values():
             if child.status in ("pending", "running"):
@@ -276,6 +278,13 @@ class SubagentSessions:
         if not task.cancelled() and (error := task.exception()) is not None:
             self._publish({"type": "worker.error", "message": str(error)})
 
+    def _activity(self, child: Child, **activity: Any) -> None:
+        child.activity = activity
+        self._publish({
+            "type": "worker.activity", "task_id": child.task_id,
+            "run_id": child.run_id, "activity": dict(activity),
+        })
+
     async def _execute(self, child: Child, execution: Execution) -> None:
         runtime = self._runtime
         assert runtime is not None
@@ -305,13 +314,26 @@ class SubagentSessions:
                 try:
                     await self._save()
                     text_buffer: list[str] = []
-                    last_text_sent = time.monotonic()
+                    last_text_sent = 0.0
+                    tool_drafts: dict[int, dict[str, Any]] = {}
+                    last_activity_sent = 0.0
                     async for event in stream:
                         child.run_id = event.run_id
                         kind, payload = event.kind, event.payload
                         if kind in ("model.request.started", "model.response.finished"):
+                            if text_buffer:
+                                self._publish({
+                                    "type": "worker.text", "task_id": child.task_id,
+                                    "run_id": child.run_id,
+                                    "delta": "".join(text_buffer),
+                                })
+                                text_buffer.clear()
                             child.live_text = ""
-                            text_buffer.clear()
+                            if kind == "model.request.started":
+                                last_text_sent = 0.0
+                                tool_drafts.clear()
+                                last_activity_sent = 0.0
+                                self._activity(child, phase="thinking")
                             self._publish(
                                 {
                                     "type": "worker.text",
@@ -325,18 +347,34 @@ class SubagentSessions:
                             delta = payload.get("delta", "")
                             child.live_text += delta
                             text_buffer.append(delta)
-                            if time.monotonic() - last_text_sent >= 0.1:
-                                self._publish(
-                                    {
-                                        "type": "worker.text",
-                                        "task_id": child.task_id,
-                                        "run_id": child.run_id,
-                                        "delta": "".join(text_buffer),
-                                    }
-                                )
+                            now = time.monotonic()
+                            if now - last_text_sent >= 0.1:
+                                self._publish({
+                                    "type": "worker.text", "task_id": child.task_id,
+                                    "run_id": child.run_id,
+                                    "delta": "".join(text_buffer),
+                                })
                                 text_buffer.clear()
-                                last_text_sent = time.monotonic()
+                                last_text_sent = now
+                        elif kind == "model.stream.tool_call_delta":
+                            draft = tool_drafts.setdefault(
+                                payload.get("index", 0), {"tool": "", "characters": 0}
+                            )
+                            if payload.get("name"):
+                                draft["tool"] = payload["name"]
+                            draft["characters"] += len(
+                                payload.get("arguments_delta", "")
+                            )
+                            now = time.monotonic()
+                            if now - last_activity_sent >= 0.1:
+                                self._activity(child, phase="generating_tool", **draft)
+                                last_activity_sent = now
                         elif kind in ("tool.call.started", "tool.call.finished"):
+                            if kind == "tool.call.started":
+                                self._activity(
+                                    child, phase="running_tool",
+                                    tool=payload["tool_call"]["name"],
+                                )
                             tool = self._update_tool(child, kind, payload, event.run_id)
                             if tool is not None:
                                 self._publish(
@@ -372,6 +410,7 @@ class SubagentSessions:
             raise
         finally:
             child.live_text = ""
+            child.activity = {}
             self._scope.reset(token)
             self._publish({"type": "worker.state", "child": asdict(child)})
 

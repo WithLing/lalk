@@ -151,6 +151,7 @@ export interface RuntimeEventMessage {
     | "background.message"
     | "worker.state"
     | "worker.text"
+    | "worker.activity"
     | "worker.tool"
     | "worker.error"
     | "runtime.state"
@@ -237,6 +238,7 @@ export interface Worker {
   result: string;
   tools: Record<string, Omit<ToolPart, "type" | "result"> & {run_id: string}>;
   live_text: string;
+  activity?: { phase: "thinking" | "generating_tool" | "running_tool"; tool?: string; characters?: number };
 }
 
 export interface TTSDraft {

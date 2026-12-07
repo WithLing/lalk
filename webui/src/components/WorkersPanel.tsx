@@ -13,6 +13,17 @@ const statusLabels: Record<string, string> = {
   cancelled: "已取消",
   interrupted: "已中断",
 };
+export function workerActivityLabel(worker: Worker): string {
+  if (worker.status !== "running") return statusLabels[worker.status] ?? worker.status;
+  const activity = worker.activity;
+  if (activity?.phase === "generating_tool") {
+    return `正在生成 ${activity.tool || "工具"} 参数 · ${activity.characters ?? 0} 字符`;
+  }
+  if (activity?.phase === "running_tool") return `正在执行 ${activity.tool || "工具"}`;
+  if (activity?.phase === "thinking") return "正在生成回复";
+  return "执行中";
+}
+
 export function WorkersPanel({
   workers,
   selected,
@@ -69,7 +80,7 @@ export function WorkersPanel({
                       <i
                         className={`status-dot ${w.status === "running" ? "connected" : ""}`}
                       />
-                      {statusLabels[w.status] ?? w.status}
+                      {workerActivityLabel(w)}
                     </small>
                   </span>
                   <Icon name="arrow" />
@@ -141,7 +152,7 @@ function WorkerConversation({ worker }: { worker: Worker }) {
       <div className="side-info">
         <span>
           <i className={`status-dot ${active ? "connected" : ""}`} />
-          {statusLabels[worker.status] ?? worker.status}
+          {workerActivityLabel(worker)}
         </span>
         {active && (
           <button

@@ -21,13 +21,14 @@ const parts: AssistantPart[] = [
 ];
 
 describe("alignPartsToPlayback", () => {
-  it("does not expose generated text or its following tool before playback", () => {
-    expect(alignPartsToPlayback(parts, "")).toEqual([]);
+  it("trims unplayed text but retains actual tool records", () => {
+    expect(alignPartsToPlayback(parts, "")).toEqual([parts[1]]);
   });
 
-  it("keeps a tool hidden until all preceding text has played", () => {
+  it("keeps executed tools visible when preceding speech is interrupted", () => {
     expect(alignPartsToPlayback(parts, "我来查询")).toEqual([
       { type: "text", text: "我来查询" },
+      parts[1],
     ]);
   });
 
@@ -54,7 +55,7 @@ describe("alignPartsToPlayback", () => {
     expect(alignPartsToPlayback([parts[1], parts[2]], "")).toEqual([parts[1]]);
   });
 
-  it("scrolls for visible changes but not unseen model deltas", () => {
+  it("scrolls for playback updates rather than unplayed model text", () => {
     const turn: Turn = {
       session_id: "session",
       turn_id: 1,

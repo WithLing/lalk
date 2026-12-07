@@ -45,3 +45,35 @@ it("links a completed delegation tool to its worker without claiming the task is
   expect(markup).toContain("已委派后台任务");
   expect(markup).toContain("查看子 Agent 对话");
 });
+
+
+it("shows tools immediately while text follows audio playback", () => {
+  const turn: Turn = {
+    session_id: "session", turn_id: 1, source: "text", user_text: "开始任务",
+    state: "started", metrics: null, error: null,
+    assistant: {
+      parts: [
+        { type: "text", text: "我来处理这个任务。" },
+        { type: "tool", call_id: "pending-call", name: "read_file",
+          arguments: { path: "README.md" }, state: "running", result: null, elapsed_ms: null },
+      ],
+      spoken_text: "", playback_state: null,
+    },
+  };
+  const markup = renderToStaticMarkup(<ConversationTurn turn={turn} />);
+  expect(markup).not.toContain("我来处理这个任务。");
+  expect(markup).toContain("README.md");
+  expect(markup).toContain("tool-step-spinner");
+  const playing = renderToStaticMarkup(<ConversationTurn turn={{
+    ...turn, assistant: { ...turn.assistant, spoken_text: "我来处理" },
+  }} />);
+  expect(playing).toContain("我来处理");
+  expect(playing).not.toContain("这个任务");
+  expect(playing).toContain("README.md");
+  const completed = renderToStaticMarkup(<ConversationTurn turn={{ ...turn, state: "completed" }} />);
+  expect(completed).toContain("我来处理这个任务。");
+  expect(completed).toContain("README.md");
+  const interrupted = renderToStaticMarkup(<ConversationTurn turn={{ ...turn, state: "interrupted" }} />);
+  expect(interrupted).not.toContain("我来处理这个任务。");
+  expect(interrupted).toContain("README.md");
+});

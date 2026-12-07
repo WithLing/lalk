@@ -53,9 +53,8 @@ export function alignPartsToPlayback(
     .join("");
   const visibleSourceLength = sourcePrefixForPlayback(source, spokenText);
   let sourceOffset = 0;
-  let precedingTextComplete = true;
   return parts.flatMap<AssistantPart>((part) => {
-    if (part.type === "tool") return precedingTextComplete ? [part] : [];
+    if (part.type === "tool") return [part];
 
     const visibleLength = Math.max(
       0,
@@ -63,7 +62,6 @@ export function alignPartsToPlayback(
     );
     const text = part.text.slice(0, visibleLength);
     sourceOffset += part.text.length;
-    if (visibleLength < part.text.length) precedingTextComplete = false;
     return text ? [{ ...part, text }] : [];
   });
 }
