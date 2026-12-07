@@ -605,8 +605,13 @@ button:disabled {
   padding: 0;
   margin: 0;
   border: 0;
-  overflow: auto;
+  overflow: hidden;
   background: white;
+}
+.settings-editor,
+.settings-options {
+  min-height: 0;
+  overflow-y: auto;
 }
 .settings-editor {
   min-width: 0;
@@ -1109,6 +1114,11 @@ button:disabled {
   }
   .settings-layout {
     display: block;
+    overflow-y: auto;
+  }
+  .settings-editor,
+  .settings-options {
+    overflow: visible;
   }
   .settings-editor {
     padding: 24px 20px;
