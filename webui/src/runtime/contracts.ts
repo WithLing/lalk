@@ -83,7 +83,7 @@ export interface RuntimeError {
 export interface Turn {
   session_id: string;
   turn_id: number;
-  source: "voice" | "text" | "opening" | "proactive" | "followup";
+  source: "voice" | "text" | "opening" | "proactive" | "followup" | "background";
   user_text: string;
   state: TurnState;
   assistant: {
@@ -239,6 +239,25 @@ export interface Worker {
   live_text: string;
 }
 
+export interface TTSDraft {
+  apiKey: string;
+  workspaceId: string;
+  voiceKind: "platform" | "clone";
+  platformVoiceId: string;
+  cloneVoiceId: string;
+  resourceId?: string;
+  sampleRate: AppConfig["tts"]["settings"]["sample_rate"];
+}
+
+export interface ProviderDrafts {
+  asr?: {
+    qwen_audio?: { api_key: string; workspace_id: string };
+    volcengine?: { api_key: string; resource_id: string };
+  };
+  tts?: Partial<Record<AppConfig["tts"]["provider"], TTSDraft>>;
+  realtime?: Partial<Record<RealtimeConfig["provider"], RealtimeConfig>>;
+}
+
 export interface AppConfig {
   mode?: "pipeline" | "realtime";
   realtime?: RealtimeConfig | null;
@@ -271,6 +290,9 @@ export interface AppConfig {
     };
   };
   bumblehive: Record<string, unknown>;
+  pipeline_execution?: "single" | "multi";
+  pipeline_router?: Record<string, unknown> | null;
+  provider_drafts?: ProviderDrafts;
   opening_enabled: boolean;
   send_audio_to_llm: boolean;
   tts: {

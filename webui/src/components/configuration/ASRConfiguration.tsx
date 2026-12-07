@@ -10,12 +10,12 @@ export type ASRDrafts = {
   volcengine: { api_key: string; resource_id: string };
 };
 
-export function asrDrafts(config: AppConfig["asr"]): ASRDrafts {
+export function asrDrafts(config: AppConfig["asr"], saved: Partial<ASRDrafts> = {}): ASRDrafts {
   return {
     qwen_audio: config.provider === "qwen_audio"
-      ? { ...config.settings } : { api_key: "", workspace_id: "" },
+      ? { ...config.settings } : saved.qwen_audio ?? { api_key: "", workspace_id: "" },
     volcengine: config.provider === "volcengine"
-      ? { ...config.settings } : { api_key: "", resource_id: DEFAULT_ASR_RESOURCE },
+      ? { ...config.settings } : saved.volcengine ?? { api_key: "", resource_id: DEFAULT_ASR_RESOURCE },
   };
 }
 

@@ -150,7 +150,9 @@ class SubagentSessions:
     def snapshot(self, parent_id: str) -> list[dict[str, Any]]:
         return [asdict(c) for c in self.children.values() if c.parent_id == parent_id]
 
-    def tools(self, parent_id: str) -> tuple[Tool, ...]:
+    def tools(
+        self, parent_id: str, *, include_read_tools: bool = True
+    ) -> tuple[Tool, ...]:
         async def submit(title: str, task: str):
             return await self.submit(parent_id, title, task)
 
@@ -197,7 +199,7 @@ class SubagentSessions:
                 },
                 send,
             ),
-            *self._router_read_tools(),
+            *(self._router_read_tools() if include_read_tools else ()),
         )
 
     def _router_read_tools(self) -> tuple[Tool, ...]:

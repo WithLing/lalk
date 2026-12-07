@@ -51,7 +51,7 @@ from .proactive import (
     register_proactive_tools,
 )
 from .protocol import RuntimeView
-from .realtime_prompts import build_realtime_instructions
+from .realtime_prompts import build_realtime_instructions, build_router_instructions
 from .subagents import SubagentSessions
 
 SessionBuilder = Callable[
@@ -93,6 +93,8 @@ def build_session(
     observer: VoiceObserver,
     history: bumblehive.MessageHistory,
     proactive: ProactiveService,
+    *,
+    subagents: SubagentSessions | None = None,
 ) -> VoiceSession:
     """Construct the concrete Lalk session described by the config."""
 
@@ -113,7 +115,34 @@ def build_session(
             workspace_id=config.asr.settings.workspace_id,
         )
     inactivity_config = config.inactivity_policy
-    agent_config = bumblehive.BumblehiveConfig.from_mapping(config.bumblehive)
+    multi = config.pipeline_execution == "multi"
+    agent_config = bumblehive.BumblehiveConfig.from_mapping(
+        config.pipeline_router if multi else config.bumblehive
+    )
+    collaboration_tools = ()
+    if multi:
+        assert subagents is not None
+        collaboration_tools = subagents.tools(
+            history.conversation_id, include_read_tools=False
+        )
+        allowed = bumblehive.BumblehiveConfig.from_mapping(
+            config.bumblehive
+        ).agent.tool_names
+        read_tools = tuple(
+            name
+            for name in ("read_file", "list_dir", "find_files", "grep")
+            if allowed is None or name in allowed
+        )
+        agent_config = replace(
+            agent_config,
+            agent=replace(
+                agent_config.agent,
+                instructions=build_router_instructions(
+                    agent_config.agent.instructions or ""
+                ),
+                tool_names=(*read_tools, *(t.name for t in collaboration_tools)),
+            ),
+        )
     if agent_config.agent.tool_names is not None:
         agent_config = replace(
             agent_config,
@@ -133,8 +162,20 @@ def build_session(
         )
     agent = BumblehiveAgent(agent_config)
     register_proactive_tools(agent, proactive)
+    for tool in collaboration_tools:
+        agent.tools.tool(
+            name=tool.name,
+            description=tool.description,
+            parameters=tool.parameters,
+            parallel_safe=True,
+        )(tool.handler)
+
+    async def deliver_background() -> None:
+        assert subagents is not None
+        await subagents.flush(history.conversation_id)
 
     session = VoiceSession(
+        on_context_ready=deliver_background if subagents is not None else None,
         audio=LocalAudio(
             input_device=audio_config.input_device,
             output_device=audio_config.output_device,
@@ -221,7 +262,16 @@ def _with_default_workspace(config: AppConfig, workspace: Path) -> AppConfig:
     if not runtime_config.get("workspace"):
         runtime_config["workspace"] = str(workspace)
     bumblehive_config["runtime"] = runtime_config
-    return config.model_copy(update={"bumblehive": bumblehive_config})
+    updates = {"bumblehive": bumblehive_config}
+    if config.pipeline_router is not None:
+        # Router and Worker must interpret relative paths in the same workspace.
+        router = dict(config.pipeline_router)
+        router["runtime"] = {
+            **(router.get("runtime") or {}),
+            "workspace": runtime_config["workspace"],
+        }
+        updates["pipeline_router"] = router
+    return config.model_copy(update=updates)
 
 
 class RuntimeController:
@@ -344,6 +394,15 @@ class RuntimeController:
                 if session_config.mode == "realtime":
                     await self.subagents.configure(session_config.bumblehive)
                     session = self._build_realtime(session_config)
+                elif session_config.pipeline_execution == "multi":
+                    await self.subagents.configure(session_config.bumblehive)
+                    session = build_session(
+                        session_config,
+                        self,
+                        self._message_history,
+                        self.proactive,
+                        subagents=self.subagents,
+                    )
                 else:
                     session = self._session_builder(
                         session_config,
@@ -635,28 +694,33 @@ class RuntimeController:
 
     async def _deliver_report(self, parent_id: str, message: BackgroundMessage) -> bool:
         session = self._session
-        if parent_id != self._message_history.conversation_id or not isinstance(
-            session, RealtimeSession
-        ):
+        if parent_id != self._message_history.conversation_id:
             return False
-        try:
-            await session.post_background(message)
-        except RuntimeError:
-            return False
-        self._realtime_messages.append(
+        content = "[Background task data]\n" + json.dumps(
             {
-                "role": "user",
-                "content": "[Background task data]\n"
-                + json.dumps(
-                    {
-                        "task_id": message.task_id,
-                        "kind": message.kind,
-                        "content": message.content,
-                    },
-                    ensure_ascii=False,
-                ),
-            }
+                "task_id": message.task_id,
+                "kind": message.kind,
+                "content": message.content,
+            },
+            ensure_ascii=False,
         )
+        if isinstance(session, RealtimeSession):
+            try:
+                await session.post_background(message)
+            except RuntimeError:
+                return False
+            self._realtime_messages.append({"role": "user", "content": content})
+        elif (
+            isinstance(session, VoiceSession)
+            and self._config is not None
+            and self._config.pipeline_execution == "multi"
+        ):
+            if not await session.post_background(
+                content, request_reply=message.request_reply
+            ):
+                return False
+        else:
+            return False
         await self._save_history()
         return True
 

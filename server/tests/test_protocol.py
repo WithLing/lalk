@@ -516,3 +516,18 @@ def test_realtime_stream_sends_deltas_and_preserves_text_tool_order():
     final = queue.get_nowait()
     assert final["type"] == "realtime.update"
     assert final["data"]["turns"][0]["assistant"]["parts"] == parts
+
+
+def test_background_turn_does_not_display_an_internal_user_message():
+    view = RuntimeView("running")
+    view.on_event(
+        UserInputEvent(
+            session_id="s",
+            turn_id=1,
+            source=InputSource.BACKGROUND,
+            text="internal report trigger",
+        )
+    )
+    turn = view.snapshot()["turns"][0]
+    assert turn["source"] == "background"
+    assert turn["user_text"] == ""

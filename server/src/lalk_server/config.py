@@ -105,9 +105,20 @@ class RealtimeConfig(_ConfigModel):
     transcription_model: str = "gpt-4o-mini-transcribe"
 
 
+class ProviderDrafts(_ConfigModel):
+    """Saved editor values; only the selected runtime config must be complete."""
+
+    asr: dict[str, dict[str, Any]] = Field(default_factory=dict)
+    tts: dict[str, dict[str, Any]] = Field(default_factory=dict)
+    realtime: dict[str, dict[str, Any]] = Field(default_factory=dict)
+
+
 class AppConfig(_ConfigModel):
     mode: Literal["pipeline", "realtime"] = "pipeline"
     realtime: RealtimeConfig | None = None
+    pipeline_execution: Literal["single", "multi"] = "single"
+    pipeline_router: dict[str, Any] | None = None
+    provider_drafts: ProviderDrafts = Field(default_factory=ProviderDrafts)
     audio: AudioConfig = Field(default_factory=AudioConfig)
     vad: VADConfig = Field(default_factory=VADConfig)
     turn_detection: TurnDetectionConfig = Field(default_factory=TurnDetectionConfig)
@@ -129,6 +140,10 @@ class AppConfig(_ConfigModel):
             raise ValueError("pipeline requires asr and tts")
         if self.mode == "realtime" and self.realtime is None:
             raise ValueError("realtime configuration is required")
+        if self.mode == "pipeline" and self.pipeline_execution == "multi":
+            if self.pipeline_router is None:
+                raise ValueError("multi requires pipeline_router")
+            self.validate_bumblehive(self.pipeline_router)
         return self
 
     @model_validator(mode="before")
@@ -137,6 +152,11 @@ class AppConfig(_ConfigModel):
         if not isinstance(value, dict):
             return value
         normalized = dict(value)
+        # Older configs used the presence of pipeline_router as the selector.
+        normalized.setdefault(
+            "pipeline_execution",
+            "multi" if normalized.get("pipeline_router") is not None else "single",
+        )
         # Legacy flags must not discard content that is still present.
         normalized.pop("personalization_enabled", None)
         bumblehive_config = normalized.get("bumblehive")

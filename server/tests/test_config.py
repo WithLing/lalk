@@ -234,3 +234,46 @@ def test_invalid_inactivity_policy_is_rejected(
 
     with pytest.raises(ValueError):
         AppConfig.model_validate(config_data)
+
+
+@pytest.mark.asyncio
+async def test_pipeline_selection_and_provider_drafts_survive_reload(
+    tmp_path, config_data
+):
+    router = {
+        **config_data["bumblehive"],
+        "agent": {"instructions": "Router preference"},
+    }
+    config_data["pipeline_router"] = router
+    # Existing installations keep Multi until explicitly switched to Single.
+    config = AppConfig.model_validate(config_data)
+    assert config.pipeline_execution == "multi"
+    data = config.model_dump()
+    data["pipeline_execution"] = "single"
+    data["provider_drafts"] = {
+        "asr": {"volcengine": {"api_key": "saved-asr", "resource_id": "custom"}},
+        "tts": {"qwen_audio": {"apiKey": "saved-tts", "cloneVoiceId": "clone"}},
+        "realtime": {"openai": {"api_key": "", "instructions": "Unfinished setup"}},
+    }
+    path = tmp_path / "config.json"
+    await save_config(path, AppConfig.model_validate(data))
+    restored = load_config(path)
+    assert restored.pipeline_execution == "single"
+    assert restored.pipeline_router == router
+    assert restored.provider_drafts.model_dump() == data["provider_drafts"]
+    data = restored.model_dump()
+    data["pipeline_execution"] = "multi"
+    assert AppConfig.model_validate(data).pipeline_router == router
+
+
+def test_only_active_pipeline_router_requires_complete_settings(config_data):
+    config_data["pipeline_execution"] = "single"
+    config_data["pipeline_router"] = {"provider": {"api_key": ""}}
+    config = AppConfig.model_validate(config_data)
+    assert config.pipeline_router == config_data["pipeline_router"]
+    config_data["pipeline_execution"] = "multi"
+    with pytest.raises(ValueError):
+        AppConfig.model_validate(config_data)
+    config_data["pipeline_router"] = None
+    with pytest.raises(ValueError, match="multi requires pipeline_router"):
+        AppConfig.model_validate(config_data)

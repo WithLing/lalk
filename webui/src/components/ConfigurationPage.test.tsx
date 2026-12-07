@@ -104,3 +104,35 @@ describe("configuration workspace", () => {
     expect(markup).toContain("放弃更改并返回");
   });
 });
+
+
+it("restores pipeline collaboration with separate Router and Worker settings", async () => {
+  const markup = await render({
+    ...DEFAULT_CONFIG,
+    pipeline_router: {
+      provider: { model: "fast-router" },
+      agent: { instructions: "router preference" },
+    },
+    bumblehive: {
+      provider: { model: "worker-model" },
+      agent: { instructions: "worker preference", dynamic_context: { Project: "project" } },
+    },
+  });
+  for (const text of ["Router 补充提示词", "router preference", "后台 Agent 全局信息", "fast-router", "worker-model", "Router + Worker", "语音识别", "语音合成"])
+    expect(markup).toContain(text);
+  expect(markup).not.toContain("worker preference");
+});
+
+
+it("shows Single's prompt even when Router settings are retained", async () => {
+  const markup = await render({
+    ...DEFAULT_CONFIG,
+    pipeline_execution: "single",
+    pipeline_router: { agent: { instructions: "Inactive router prompt" } },
+    bumblehive: { ...DEFAULT_CONFIG.bumblehive, agent: { instructions: "Single prompt" } },
+  });
+  expect(markup).toContain("Single prompt");
+  expect(markup).not.toContain("Inactive router prompt");
+  expect(markup).toContain("Agent 补充提示词");
+  expect(markup).not.toContain("Router 补充提示词");
+});

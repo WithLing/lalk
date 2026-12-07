@@ -598,3 +598,69 @@ async def test_answer_proactive_is_rejected_while_turn_is_busy(
     assert rejected.value.code == "session_busy"
     assert runtime.view.proactive_offer is not None
     await runtime.close()
+
+
+@pytest.mark.asyncio
+async def test_pipeline_router_reuses_tools_and_persists_background(
+    app_config, tmp_path
+):
+    from lalk_server.runtime import _with_default_workspace, build_session
+
+    from lalk.realtime import BackgroundMessage
+
+    data = app_config.model_dump()
+    data["pipeline_execution"] = "multi"
+    data["pipeline_router"] = {
+        "provider": {**data["bumblehive"]["provider"], "model": "router-model"},
+        "agent": {"instructions": "Speak briefly."},
+    }
+    config = _with_default_workspace(AppConfig.model_validate(data), tmp_path)
+    runtime = RuntimeController(tmp_path / "config.json")
+    runtime._config = config
+    session = build_session(
+        config,
+        runtime,
+        runtime._message_history,
+        runtime.proactive,
+        subagents=runtime.subagents,
+    )
+    runtime._session = session
+    native = session._agent._runtime
+    assert native.config.provider.model == "router-model"
+    assert "sub_agent" in native.config.agent.tool_names
+    assert "read_file" in native.config.agent.tool_names
+    assert "write_file" not in native.config.agent.tool_names
+    assert "Speak briefly." in native.config.agent.instructions
+    assert "pending/sent" in native.config.agent.instructions
+    assert native.tools.get_tool("sub_agent") is not None
+    assert Path(native.config.runtime.workspace) == tmp_path
+    report = BackgroundMessage("child", "run", "completed", "result", True)
+    parent = runtime._message_history.conversation_id
+    assert not await runtime._deliver_report(parent, report)
+    session._accepting_inputs = True
+    assert await runtime._deliver_report(parent, report)
+    saved = load_history(runtime._history_path)
+    assert "result" in str(saved.messages)
+    assert not saved.realtime_messages
+    assert session._background_pending
+    assert not await runtime._deliver_report("different-parent", report)
+
+
+def test_single_ignores_retained_router_config(app_config, tmp_path):
+    from lalk_server.runtime import build_session
+
+    data = app_config.model_dump()
+    data["pipeline_execution"] = "single"
+    data["pipeline_router"] = {
+        "provider": {**data["bumblehive"]["provider"], "model": "inactive-router"},
+        "agent": {"instructions": "Inactive router prompt"},
+    }
+    config = AppConfig.model_validate(data)
+    runtime = RuntimeController(tmp_path / "config.json")
+    session = build_session(
+        config, runtime, runtime._message_history, runtime.proactive
+    )
+    native = session._agent._runtime
+    assert native.config.provider.model == data["bumblehive"]["provider"]["model"]
+    assert "Inactive router prompt" not in (native.config.agent.instructions or "")
+    assert native.tools.get_tool("sub_agent") is None

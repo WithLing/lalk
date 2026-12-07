@@ -1,23 +1,15 @@
-import type { AppConfig } from "../../runtime/contracts";
+import type { AppConfig, TTSDraft } from "../../runtime/contracts";
 import {
   resourceIdForVoiceKind,
   voiceKindFromResourceId,
-  type VoiceKind,
 } from "./model";
 
 export type TTSProvider = AppConfig["tts"]["provider"];
-export interface TTSDraft {
-  apiKey: string;
-  workspaceId: string;
-  voiceKind: VoiceKind;
-  platformVoiceId: string;
-  cloneVoiceId: string;
-  resourceId?: string;
-  sampleRate: AppConfig["tts"]["settings"]["sample_rate"];
-}
+export type { TTSDraft } from "../../runtime/contracts";
 
 export function ttsDrafts(
   config: AppConfig["tts"],
+  saved: Partial<Record<TTSProvider, TTSDraft>> = {},
 ): Record<TTSProvider, TTSDraft> {
   const empty = (): TTSDraft => ({
     apiKey: "",
@@ -30,6 +22,7 @@ export function ttsDrafts(
   const drafts = {
     volcengine: empty(),
     qwen_audio: { ...empty(), platformVoiceId: "longanhuan_v3.6" },
+    ...saved,
   };
   const kind =
     config.provider === "volcengine"
@@ -40,8 +33,8 @@ export function ttsDrafts(
     workspaceId:
       config.provider === "qwen_audio" ? config.settings.workspace_id : "",
     voiceKind: kind,
-    platformVoiceId: kind === "platform" ? config.settings.voice : "",
-    cloneVoiceId: kind === "clone" ? config.settings.voice : "",
+    platformVoiceId: kind === "platform" ? config.settings.voice : drafts[config.provider].platformVoiceId,
+    cloneVoiceId: kind === "clone" ? config.settings.voice : drafts[config.provider].cloneVoiceId,
     sampleRate: config.settings.sample_rate,
     resourceId:
       config.provider === "volcengine"

@@ -187,6 +187,7 @@ class RuntimeView:
             InputSource.OPENING,
             InputSource.PROACTIVE,
             InputSource.FOLLOWUP,
+            InputSource.BACKGROUND,
         }:
             data = asdict(event)
             data["text"] = ""
@@ -540,6 +541,7 @@ class RuntimeView:
                     InputSource.OPENING,
                     InputSource.PROACTIVE,
                     InputSource.FOLLOWUP,
+                    InputSource.BACKGROUND,
                 }
                 else event.text
             ),

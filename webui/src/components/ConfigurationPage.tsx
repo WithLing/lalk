@@ -6,6 +6,7 @@ import {
   type TTSDraft,
   type TTSProvider,
 } from "./configuration/tts";
+import { defaultRealtime, realtimeDrafts as restoreRealtimeDrafts, pipelineIsMulti } from "./configuration/providers";
 import { getModels } from "../api/http";
 import type { AppConfig } from "../runtime/contracts";
 import { Icon, Overlay, Switch } from "./DesktopUI";
@@ -27,7 +28,7 @@ import {
 } from "./configuration/model";
 
 type Step =
-  "asr" | "agent" | "tts" | "realtime" | "voice" | "behavior" | "audio";
+  "asr" | "agent" | "router" | "tts" | "realtime" | "voice" | "behavior" | "audio";
 type SaveState = "idle" | "saving" | "saved";
 
 const VOICE_LIBRARY_URL =
@@ -66,35 +67,27 @@ export function ConfigurationPage({
     return value;
   }, [config]);
   const [mode, setMode] = useState(base.mode ?? "pipeline");
-  const defaultRealtime = (provider: "qwen" | "openai") => ({
-    provider,
-    api_key: "",
-    model:
-      provider === "qwen"
-        ? "qwen-audio-3.1-realtime-flash"
-        : "gpt-realtime-2.1",
-    url: null as string | null,
-    voice: null as string | null,
-    proxy: null as string | null,
-    instructions: "",
-    speech_rate: 1,
-    enable_speech_emotion: true,
-    output_language: "zh",
-    transcription_model: "gpt-4o-mini-transcribe",
-  });
+  const [pipelineRouterEnabled, setPipelineRouterEnabled] = useState(pipelineIsMulti(base));
+  const [pipelineRouter, setPipelineRouter] = useState<Record<string, unknown>>(
+    base.pipeline_router ?? { provider: { ...asObject(base.bumblehive.provider) } },
+  );
+  const collaboration = mode === "realtime" || pipelineRouterEnabled;
+  const routerProvider = asObject(pipelineRouter.provider);
+  const routerAgent = asObject(pipelineRouter.agent);
+  const routerGeneration = generationControlsFromConfig(asObject(pipelineRouter.generation));
+  const updateRouterProvider = (key: string, value: string) => setPipelineRouter((current) => ({
+    ...current, provider: { ...asObject(current.provider), type: "openai_chat_completions", [key]: value },
+  }));
+  const updateRouterInstructions = (instructions: string) => setPipelineRouter((current) => ({
+    ...current, agent: { ...asObject(current.agent), instructions },
+  }));
   const [realtime, setRealtime] = useState(
     base.realtime ?? defaultRealtime("qwen"),
   );
-  const realtimeDrafts = useRef({
-    qwen: defaultRealtime("qwen"),
-    openai: defaultRealtime("openai"),
-  });
+  const realtimeDrafts = useRef(restoreRealtimeDrafts(base));
   const switchRealtimeProvider = (provider: "qwen" | "openai") => {
     realtimeDrafts.current[realtime.provider] = realtime;
-    setRealtime({
-      ...realtimeDrafts.current[provider],
-      instructions: realtime.instructions,
-    });
+    setRealtime(realtimeDrafts.current[provider]);
     markDirty();
   };
   const providerConfig = asObject(base.bumblehive.provider);
@@ -119,7 +112,7 @@ export function ConfigurationPage({
   const [asrProvider, setAsrProvider] = useState<ASRProvider>(
     base.asr.provider,
   );
-  const [asrSettings, setAsrSettings] = useState(() => asrDrafts(base.asr));
+  const [asrSettings, setAsrSettings] = useState(() => asrDrafts(base.asr, base.provider_drafts?.asr));
   const [thinkingEnabled, setThinkingEnabled] = useState(
     initialGeneration.thinkingEnabled,
   );
@@ -131,6 +124,7 @@ export function ConfigurationPage({
   const [modelOptions, setModelOptions] = useState<string[]>([]);
   const [modelLoading, setModelLoading] = useState(false);
   const [modelError, setModelError] = useState("");
+  useEffect(() => { setModelOptions([]); setModelError(""); setModelSearch(""); }, [step]);
   const [openingEnabled, setOpeningEnabled] = useState(base.opening_enabled);
   const [noiseSuppression, setNoiseSuppression] = useState(
     base.audio.noise_suppression,
@@ -153,7 +147,7 @@ export function ConfigurationPage({
   const [ttsProvider, setTtsProvider] = useState<TTSProvider>(
     base.tts.provider,
   );
-  const [ttsForms, setTtsForms] = useState(() => ttsDrafts(base.tts));
+  const [ttsForms, setTtsForms] = useState(() => ttsDrafts(base.tts, base.provider_drafts?.tts));
   const ttsForm = ttsForms[ttsProvider];
   const {
     apiKey: ttsApiKey,
@@ -193,11 +187,10 @@ export function ConfigurationPage({
     stored.asr ??= structuredClone(DEFAULT_CONFIG.asr);
     stored.tts ??= structuredClone(DEFAULT_CONFIG.tts);
     setMode(stored.mode ?? "pipeline");
+    setPipelineRouterEnabled(pipelineIsMulti(stored));
+    setPipelineRouter(stored.pipeline_router ?? { provider: { ...asObject(stored.bumblehive.provider) } });
     setRealtime(stored.realtime ?? defaultRealtime("qwen"));
-    realtimeDrafts.current = {
-      qwen: defaultRealtime("qwen"),
-      openai: defaultRealtime("openai"),
-    };
+    realtimeDrafts.current = restoreRealtimeDrafts(stored);
     const storedProvider = asObject(stored.bumblehive.provider);
     const storedAgent = asObject(stored.bumblehive.agent);
     const storedGeneration = generationControlsFromConfig(
@@ -213,7 +206,7 @@ export function ConfigurationPage({
     setAgentModel(storedModel);
     setAgentApiKey(storedAgentApiKey);
     setAsrProvider(stored.asr.provider);
-    setAsrSettings(asrDrafts(stored.asr));
+    setAsrSettings(asrDrafts(stored.asr, stored.provider_drafts?.asr));
     setThinkingEnabled(storedGeneration.thinkingEnabled);
     setSendAudioToLlm(stored.send_audio_to_llm);
     setReasoningEffort(storedGeneration.reasoningEffort);
@@ -225,7 +218,7 @@ export function ConfigurationPage({
     setMaximumFollowups(String(stored.inactivity_policy?.max_followups ?? 3));
     setExhaustedAction(stored.inactivity_policy?.on_exhausted ?? "wait");
     setTtsProvider(stored.tts.provider);
-    setTtsForms(ttsDrafts(stored.tts));
+    setTtsForms(ttsDrafts(stored.tts, stored.provider_drafts?.tts));
     setDirty(false);
     setLeaveConfirmationOpen(false);
   }, [config]);
@@ -292,8 +285,18 @@ export function ConfigurationPage({
     );
   }
 
+  const editingRouter = step === "router";
+  const modelBaseUrl = editingRouter ? asText(routerProvider.base_url) : agentBaseUrl;
+  const modelApiKey = editingRouter ? asText(routerProvider.api_key) : agentApiKey;
+  const modelName = editingRouter ? asText(routerProvider.model) : agentModel;
+  const setModelName = (value: string) => editingRouter ? updateRouterProvider("model", value) : setAgentModel(value);
+  const modelThinking = editingRouter ? routerGeneration.thinkingEnabled : thinkingEnabled;
+  const modelEffort = editingRouter ? routerGeneration.reasoningEffort : reasoningEffort;
+  const updateRouterGeneration = (controls: Partial<typeof routerGeneration>) => setPipelineRouter((current) => ({
+    ...current, generation: mergeGenerationConfig(asObject(current.generation), { ...routerGeneration, ...controls }),
+  }));
   const selectableModels = Array.from(
-    new Set([agentModel, ...modelOptions].filter(Boolean)),
+    new Set([modelName, ...modelOptions].filter(Boolean)),
   );
   const visibleModels = selectableModels.filter((model) =>
     model.toLowerCase().includes(modelSearch.trim().toLowerCase()),
@@ -321,14 +324,14 @@ export function ConfigurationPage({
   };
 
   const loadModels = async () => {
-    if (!agentBaseUrl.trim() || !agentApiKey.trim()) {
+    if (!modelBaseUrl.trim() || !modelApiKey.trim()) {
       setModelError("请先填写 Base URL 和 API Key，也可以直接输入模型 ID。");
       return;
     }
     setModelLoading(true);
     setModelError("");
     try {
-      const response = await getModels(agentBaseUrl.trim(), agentApiKey.trim());
+      const response = await getModels(modelBaseUrl.trim(), modelApiKey.trim());
       setModelOptions(
         Array.from(
           new Set(response.models.map((model) => model.trim()).filter(Boolean)),
@@ -347,7 +350,7 @@ export function ConfigurationPage({
   const chooseModel = (model: string) => {
     const value = model.trim();
     if (!value) return;
-    changeAgent(() => setAgentModel(value));
+    changeAgent(() => setModelName(value));
     setModelSearch("");
   };
 
@@ -360,6 +363,13 @@ export function ConfigurationPage({
     return {
       ...base,
       mode,
+      pipeline_execution: pipelineRouterEnabled ? "multi" : "single",
+      pipeline_router: pipelineRouter,
+      provider_drafts: {
+        asr: asrSettings,
+        tts: ttsForms,
+        realtime: { ...realtimeDrafts.current, [realtime.provider]: realtime },
+      },
       realtime:
         mode === "realtime" || realtime.api_key.trim()
           ? {
@@ -438,6 +448,12 @@ export function ConfigurationPage({
       (!realtime.api_key.trim() || !realtime.model.trim())
     ) {
       setError("请填写 Realtime API Key 和模型名称。");
+      return;
+    }
+    if (mode === "pipeline" && pipelineRouterEnabled &&
+      (!asText(routerProvider.base_url).trim() || !asText(routerProvider.api_key).trim() || !asText(routerProvider.model).trim())) {
+      setError("请完整填写 Router 的 Base URL、API Key 和模型名称。");
+      setStep("router");
       return;
     }
     if (mode === "pipeline" && !asrReady) {
@@ -524,7 +540,8 @@ export function ConfigurationPage({
   const drawerTitle = (
     {
       asr: "语音识别设置",
-      agent: mode === "realtime" ? "后台 Agent 设置" : "模型设置",
+      agent: collaboration ? "后台 Agent 设置" : "模型设置",
+      router: "Router 模型设置",
       tts: "语音合成设置",
       realtime: "Realtime 模型设置",
       voice: "Realtime 音色设置",
@@ -604,21 +621,21 @@ export function ConfigurationPage({
           <div className="prompt-heading">
             <Icon name="chat" />
             <h2>
-              {mode === "realtime" ? "Router 补充提示词" : "Agent 补充提示词"}
+              {collaboration ? "Router 补充提示词" : "Agent 补充提示词"}
             </h2>
           </div>
           <div className="prompt-editor">
             <textarea
               aria-label={
-                mode === "realtime" ? "Router 补充提示词" : "Agent 补充提示词"
+                collaboration ? "Router 补充提示词" : "Agent 补充提示词"
               }
-              value={mode === "realtime" ? realtime.instructions : instructions}
+              value={mode === "realtime" ? realtime.instructions : pipelineRouterEnabled ? asText(routerAgent.instructions) : instructions}
               placeholder="输入角色、表达风格或业务偏好…"
               onChange={(e) =>
                 changeAgent(() =>
                   mode === "realtime"
                     ? setRealtime({ ...realtime, instructions: e.target.value })
-                    : setInstructions(e.target.value),
+                    : pipelineRouterEnabled ? updateRouterInstructions(e.target.value) : setInstructions(e.target.value),
                 )
               }
             />
@@ -627,7 +644,7 @@ export function ConfigurationPage({
             </footer>
           </div>
           <div className="context-heading">
-            <h2>{mode === "realtime" ? "后台 Agent 全局信息" : "全局信息"}</h2>
+            <h2>{collaboration ? "后台 Agent 全局信息" : "全局信息"}</h2>
             <button
               className="ui-button ui-outline"
               onClick={() =>
@@ -644,7 +661,7 @@ export function ConfigurationPage({
             </button>
           </div>
           <p className="settings-help">
-            提供{mode === "realtime" ? "后台 Agent" : "助手"}
+            提供{collaboration ? "后台 Agent" : "助手"}
             需要了解的固定背景。
           </p>
           <div className="context-rows">
@@ -727,8 +744,17 @@ export function ConfigurationPage({
                 asrProvider === "qwen_audio" ? "阿里云" : "火山引擎",
                 "asr",
               )}
+              <section className="settings-group">
+                <strong>任务执行方式</strong>
+                <p>由当前 Agent 执行，或交给后台 Worker。</p>
+                <div className="mode-segment">
+                  <button aria-pressed={!pipelineRouterEnabled} onClick={() => changeAgent(() => setPipelineRouterEnabled(false))}>单 Agent</button>
+                  <button aria-pressed={pipelineRouterEnabled} onClick={() => changeAgent(() => setPipelineRouterEnabled(true))}>Router + Worker</button>
+                </div>
+              </section>
+              {pipelineRouterEnabled && group("Router", "承接对话、快速查询与任务分发。", asText(routerProvider.model), "router")}
               {group(
-                "模型",
+                pipelineRouterEnabled ? "后台 Agent" : "模型",
                 "连接兼容 OpenAI 的语言模型服务。",
                 agentModel,
                 "agent",
@@ -767,20 +793,20 @@ export function ConfigurationPage({
                 {null}
               </ASRConfiguration>
             )}
-            {step === "agent" && (
+            {(step === "agent" || step === "router") && (
               <>
                 {field(
                   "Base URL",
-                  agentBaseUrl,
-                  setAgentBaseUrl,
+                  modelBaseUrl,
+                  editingRouter ? (v) => updateRouterProvider("base_url", v) : setAgentBaseUrl,
                   "url",
                   "模型服务地址。",
                 )}
-                {field("API Key", agentApiKey, setAgentApiKey, "password")}
+                {field("API Key", modelApiKey, editingRouter ? (v) => updateRouterProvider("api_key", v) : setAgentApiKey, "password")}
                 {field(
                   "模型",
-                  agentModel,
-                  setAgentModel,
+                  modelName,
+                  setModelName,
                   "text",
                   "可直接填写模型 ID，或从服务获取模型列表。",
                 )}
@@ -821,7 +847,7 @@ export function ConfigurationPage({
                           <button
                             className="model-option"
                             key={m}
-                            aria-pressed={agentModel === m}
+                            aria-pressed={modelName === m}
                             onClick={() => chooseModel(m)}
                           >
                             {m}
@@ -837,19 +863,19 @@ export function ConfigurationPage({
                 )}
                 {toggle(
                   "思考模式",
-                  thinkingEnabled,
-                  setThinkingEnabled,
+                  modelThinking,
+                  editingRouter ? (v) => updateRouterGeneration({ thinkingEnabled: v }) : setThinkingEnabled,
                   "开启时使用模型默认思考行为。",
                 )}
-                {thinkingEnabled &&
+                {modelThinking &&
                   field(
                     "推理强度",
-                    reasoningEffort,
-                    setReasoningEffort,
+                    modelEffort,
+                    editingRouter ? (v) => updateRouterGeneration({ reasoningEffort: v }) : setReasoningEffort,
                     "text",
                     "按模型支持的值填写，如 high、max；留空使用默认值。",
                   )}
-                {mode === "pipeline" ? (
+                {mode === "pipeline" && (!pipelineRouterEnabled || editingRouter) ? (
                   toggle(
                     "语音理解增强",
                     sendAudioToLlm,
