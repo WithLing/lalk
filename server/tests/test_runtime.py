@@ -482,6 +482,18 @@ async def test_new_conversation_replaces_history_and_stops_active_voice(
 
     runtime = RuntimeController(config_path, session_builder=builder)
 
+    from bumblehive.session.manager import SessionManager
+    from lalk_server.subagents import Child, SubagentSessions
+
+    sessions = SessionManager(tmp_path / "workers" / "sessions")
+    await sessions.append_user(await sessions.get("old-worker"), "old task")
+    runtime.subagents.children["old-worker"] = Child(
+        "old-worker", "conversation-1", "old task"
+    )
+    runtime.subagents.reports.append({"parent_id": "conversation-1", "message": {}})
+    await runtime.subagents._save()
+    runtime.view.workers = runtime.subagents.snapshot("conversation-1")
+
     old_conversation_id = "conversation-1"
     await runtime.start()
     await asyncio.sleep(0)
@@ -491,6 +503,13 @@ async def test_new_conversation_replaces_history_and_stops_active_voice(
     assert new_conversation_id != old_conversation_id
     assert runtime.view.runtime_state == "idle"
     assert runtime.view.snapshot()["turns"] == []
+    assert runtime.view.workers == []
+    restored = SubagentSessions(
+        tmp_path / "workers", lambda _: None, runtime._deliver_report
+    )
+    assert not restored.children and not restored.reports
+    fresh_sessions = SessionManager(tmp_path / "workers" / "sessions")
+    assert fresh_sessions.get_history(await fresh_sessions.get("old-worker")) == []
     stored = load_history(history_path)
     assert stored is not None
     assert stored.conversation_id == new_conversation_id

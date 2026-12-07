@@ -461,3 +461,64 @@ async def test_worker_streams_text_and_tool_generation_before_execution(
     finally:
         release.set()
         await service.close()
+
+
+async def test_delete_conversation_stops_worker_and_removes_only_its_records(
+    monkeypatch, tmp_path
+):
+    from bumblehive.session.manager import SessionManager
+    from lalk_server.subagents import Child
+
+    entered = asyncio.Event()
+
+    class Provider(ModelProvider):
+        def __init__(self, **kwargs):
+            pass
+
+        async def generate(self, request):
+            entered.set()
+            await asyncio.Event().wait()
+
+        async def generate_stream(self, request, *, callbacks=None):
+            return await self.generate(request)
+
+        async def close(self):
+            pass
+
+    monkeypatch.setattr(manager, "OpenAIChatCompletionsProvider", Provider)
+
+    async def deliver(parent, message):
+        return False
+
+    directory = tmp_path / "workers"
+    service = SubagentSessions(directory, lambda _: None, deliver)
+    await service.configure(configuration(tmp_path))
+    artifact = tmp_path / "result.txt"
+    artifact.write_text("keep generated file")
+    try:
+        task_id = (await service.submit("old", "running", "work"))["task_id"]
+        await asyncio.wait_for(entered.wait(), 2)
+        sessions = service._runtime.sessions
+        assert sessions.get_history(await sessions.get(task_id))
+        service.children["other"] = Child("other", "other-parent", "keep")
+        await sessions.append_user(await sessions.get("other"), "keep history")
+        service.reports = [
+            {"parent_id": "old", "message": {}},
+            {"parent_id": "other-parent", "message": {}},
+        ]
+
+        await service.delete_conversation("old")
+
+        assert not service.busy
+        assert task_id not in service._executions
+        assert sessions.get_history(await sessions.get(task_id)) == []
+        restored = SubagentSessions(directory, lambda _: None, deliver)
+        assert set(restored.children) == {"other"}
+        assert restored.reports == [{"parent_id": "other-parent", "message": {}}]
+        persisted = SessionManager(directory / "sessions")
+        assert persisted.get_history(await persisted.get(task_id)) == []
+        other_history = persisted.get_history(await persisted.get("other"))
+        assert "keep history" in str(other_history)
+        assert artifact.read_text() == "keep generated file"
+    finally:
+        await service.close()

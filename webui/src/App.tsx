@@ -200,7 +200,7 @@ export default function App() {
           {confirmNew && (
             <Overlay title="开始新对话？" onClose={() => setConfirmNew(false)}>
               <p className="dialog-copy">
-                当前聊天内容将被清除，后台任务也会结束。
+                当前聊天和 Sub Agent 对话记录将被清除，后台任务会停止。已生成的文件保留。
               </p>
               <footer className="dialog-actions">
                 <button

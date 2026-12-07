@@ -470,6 +470,26 @@ class SubagentSessions:
         if cancelled:
             await self._save()
 
+    async def delete_conversation(self, parent_id: str) -> None:
+        """Stop and remove workers belonging to a discarded conversation."""
+        await self.cancel(parent_id)
+        sessions = (
+            self._runtime.sessions
+            if self._runtime is not None
+            else SessionManager(self.directory / "sessions")
+        )
+        async with self._delivery_lock:
+            for task_id, child in list(self.children.items()):
+                if child.parent_id != parent_id:
+                    continue
+                await sessions.delete(task_id)
+                self.children.pop(task_id)
+                self._executions.pop(task_id, None)
+            self.reports = [
+                report for report in self.reports if report["parent_id"] != parent_id
+            ]
+            await self._save()
+
     async def close(self) -> None:
         for parent in {c.parent_id for c in self.children.values()}:
             await self.cancel(parent)

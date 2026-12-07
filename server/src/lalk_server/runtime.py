@@ -535,7 +535,7 @@ class RuntimeController:
         """End voice activity and replace the current conversation."""
 
         await self.stop()
-        await self.subagents.cancel(self._message_history.conversation_id)
+        await self.subagents.delete_conversation(self._message_history.conversation_id)
         async with self._lock:
             self._realtime_messages = []
             self.view.workers = []
