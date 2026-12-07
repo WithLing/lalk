@@ -491,6 +491,7 @@ def _session(
     backchannel_filter_enabled: bool = True,
     backchannel_phrases: Collection[str] | None = None,
     send_audio_to_llm: bool = False,
+    on_context_ready=None,
 ) -> tuple[
     VoiceSession,
     _FakeAudio,
@@ -522,6 +523,7 @@ def _session(
         backchannel_filter_enabled=backchannel_filter_enabled,
         backchannel_phrases=backchannel_phrases,
         send_audio_to_llm=send_audio_to_llm,
+        on_context_ready=on_context_ready,
     )
     return session, audio, vad, asr, agent, tts, log
 
@@ -3033,3 +3035,125 @@ async def test_session_can_only_run_once() -> None:
 
     with pytest.raises(RuntimeError, match="only be run once"):
         await session.run()
+
+
+async def test_background_context_is_silent_and_used_by_next_user_turn():
+    session, audio, _, _, agent, _, _ = _session()
+    assert not await session.post_background("not ready")
+    task = await _start(session, audio)
+    try:
+        assert await session.post_background("progress: three files")
+        await asyncio.sleep(0)
+        assert not agent.prompts
+        session.submit_text("what progress?")
+        await _wait_until(lambda: bool(agent.histories))
+        assert "progress: three files" in str(agent.histories[0])
+    finally:
+        await _cancel(task)
+
+
+async def test_background_reply_waits_for_asr_and_joins_user_turn():
+    session, audio, vad, asr, agent, _, _ = _session()
+    asr.transcripts.append(Transcript("还有别的问题吗？"))
+    asr.transcription_allowed.clear()
+    task = await _start(session, audio)
+    try:
+        _emit_utterance(audio, vad)
+        await _wait_until(lambda: bool(asr.calls))
+        assert await session.post_background("finished: result", request_reply=True)
+        await asyncio.sleep(0)
+        assert not agent.prompts
+        asr.transcription_allowed.set()
+        await _wait_until(
+            lambda: len(agent.prompts) == 1 and session._active_turn is None
+        )
+        assert agent.prompts == ["还有别的问题吗？"]
+        assert "finished: result" in str(agent.histories[0])
+        assert not session._background_pending
+    finally:
+        await _cancel(task)
+
+
+async def test_context_boundary_delivers_before_queued_user_without_observer():
+    pending = []
+
+    async def flush():
+        for text in list(pending):
+            if await session.post_background(text, request_reply=True):
+                pending.remove(text)
+
+    session, audio, _, _, agent, _, _ = _session(on_context_ready=flush)
+    audio.queue_playback()
+    task = await _start(session, audio)
+    try:
+        session.submit_text("first")
+        await audio.write_started.wait()
+        assert not await session.post_background("worker result", request_reply=True)
+        pending.append("worker result")
+        session.submit_text("follow up")
+        audio.finish_playback()
+        await _wait_until(
+            lambda: len(agent.prompts) == 2 and session._active_turn is None
+        )
+        assert not pending
+        assert agent.prompts == ["first", "follow up"]
+        assert "worker result" in str(agent.histories[1])
+        assert not session._background_pending
+    finally:
+        await _cancel(task)
+
+
+async def test_background_report_waits_for_playback_then_runs_once():
+    pending = []
+
+    async def flush():
+        for text in list(pending):
+            if await session.post_background(text, request_reply=True):
+                pending.remove(text)
+
+    session, audio, _, _, agent, _, _ = _session(on_context_ready=flush)
+    audio.queue_playback()
+    task = await _start(session, audio)
+    try:
+        session.submit_text("first")
+        await audio.write_started.wait()
+        pending.extend(["result A", "result B"])
+        assert not await session.post_background("result A", request_reply=True)
+        assert len(agent.prompts) == 1
+        audio.finish_playback()
+        await _wait_until(
+            lambda: len(agent.prompts) == 2 and session._active_turn is None
+        )
+        assert not pending
+        assert "result A" in str(agent.histories[1])
+        assert "result B" in str(agent.histories[1])
+        assert not session._background_pending
+    finally:
+        await _cancel(task)
+
+
+async def test_interrupted_background_report_is_not_rearmed():
+    events = []
+    session, audio, _, _, agent, _, _ = _session(events)
+    audio.queue_playback()
+    task = await _start(session, audio)
+    try:
+        assert await session.post_background("completed report", request_reply=True)
+        await audio.write_started.wait()
+        assert session.interrupt()
+        audio.finish_playback()
+        await _wait_until(lambda: session._active_turn is None)
+        assert len(agent.prompts) == 1
+        assert not session._background_pending
+        assert "completed report" in str(session.history.get_history())
+        session.submit_text("another question")
+        await _wait_until(
+            lambda: len(agent.prompts) == 2 and session._active_turn is None
+        )
+        assert "completed report" in str(agent.histories[1])
+        assert any(
+            isinstance(e, UserInputEvent) and e.source is InputSource.BACKGROUND
+            for e in events
+        )
+    finally:
+        await _cancel(task)

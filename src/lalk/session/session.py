@@ -56,7 +56,11 @@ class _TextInput:
     submitted_at: float
 
 
-_TurnInput = _VoiceInputResult | _TextInput
+class _BackgroundWake:
+    """Wake the conversation loop without pretending a user spoke."""
+
+
+_TurnInput = _VoiceInputResult | _TextInput | _BackgroundWake
 
 
 class InactivityAction(StrEnum):
@@ -103,6 +107,7 @@ class VoiceSession:
         backchannel_filter_enabled: bool = True,
         backchannel_phrases: Collection[str] | None = None,
         send_audio_to_llm: bool = False,
+        on_context_ready: Callable[[], Awaitable[None]] | None = None,
     ) -> None:
         """Store conversation components without starting external resources.
 
@@ -150,9 +155,7 @@ class VoiceSession:
             on_speech_started=self.interrupt,
             playback_active=self._playback_active,
             input_level_gate=self._input_level_gate,
-            incomplete_turn_timeout_seconds=(
-                self._incomplete_turn_timeout_seconds
-            ),
+            incomplete_turn_timeout_seconds=(self._incomplete_turn_timeout_seconds),
             backchannel_filter_enabled=backchannel_filter_enabled,
             backchannel_phrases=backchannel_phrases,
             send_audio_to_llm=send_audio_to_llm,
@@ -167,6 +170,9 @@ class VoiceSession:
         self._stop_after_turn_owner: _TurnRunner | None = None
         self._stop_requested = False
         self._used = False
+        self._on_context_ready = on_context_ready
+        self._background_pending = False
+        self._background_wake = asyncio.Event()
 
     @property
     def history(self) -> bumblehive.MessageHistory:
@@ -276,6 +282,35 @@ class VoiceSession:
             self._inputs.put_nowait(queued)
             raise
 
+    async def post_background(
+        self, content: str, *, request_reply: bool = False
+    ) -> bool:
+        """Append background context; return False when delivery must wait.
+
+        This does not interrupt speech or wait for a reply. Applications retain
+        rejected messages and retry through ``on_context_ready``. This callback
+        runs before inference and after turns, independently of voice observers.
+        """
+        if not content.strip():
+            raise ValueError("Background content must not be empty")
+        if (
+            not self._accepting_inputs
+            or self._stop_after_turn.is_set()
+            or self._active_turn is not None
+        ):
+            return False
+        self._history.extend(
+            [{"role": "user", "content": "[Background context]\n" + content}]
+        )
+        if request_reply:
+            self._background_pending = True
+            self._background_wake.set()
+        return True
+
+    async def _prepare_context(self) -> None:
+        if self._on_context_ready is not None and self._accepting_inputs:
+            await self._on_context_ready()
+
     def submit_proactive(self, instruction: str) -> None:
         """Queue an agent-initiated turn only while the session is idle."""
 
@@ -301,6 +336,7 @@ class VoiceSession:
     async def _run_conversation(self) -> None:
         followups = 0
         awaiting_user_response = False
+        await self._prepare_context()
         if self._opening_enabled:
             state = await self._run_turn(
                 opening_prompt(),
@@ -310,6 +346,19 @@ class VoiceSession:
             awaiting_user_response = state is TurnState.COMPLETED
 
         while not self._stop_after_turn.is_set():
+            await self._prepare_context()
+            if (
+                self._background_pending
+                and not self._voice_input.in_progress
+                and self._inputs.empty()
+            ):
+                await self._run_turn(
+                    "Respond to the relevant background updates in context. "
+                    "Report outcomes or ask the necessary question concisely.",
+                    source=InputSource.BACKGROUND,
+                    prompt_ready_at=time.perf_counter(),
+                )
+                continue
             policy = self._inactivity_policy
             exhausted = policy is not None and followups >= policy.max_followups
             timeout = (
@@ -322,6 +371,8 @@ class VoiceSession:
             turn_input = await self._next_input(inactivity_seconds=timeout)
             if self._stop_after_turn.is_set():
                 return
+            if isinstance(turn_input, _BackgroundWake):
+                continue
             if turn_input is None:
                 assert policy is not None
                 if not exhausted:
@@ -400,6 +451,7 @@ class VoiceSession:
             self._inputs.get(),
             name="lalk-next-input",
         )
+        background = asyncio.create_task(self._background_wake.wait())
         stop_after_turn = asyncio.create_task(
             self._stop_after_turn.wait(),
             name="lalk-wait-stop-after-turn",
@@ -421,7 +473,7 @@ class VoiceSession:
             else None
         )
         try:
-            pending = {receive, input_task, stop_after_turn}
+            pending = {receive, input_task, stop_after_turn, background}
             if speech_started is not None:
                 pending.add(speech_started)
             if timer is not None:
@@ -437,9 +489,12 @@ class VoiceSession:
                 return None
             if receive in done:
                 turn_input = receive.result()
+            elif background in done:
+                self._background_wake.clear()
+                return _BackgroundWake()
             elif speech_started is not None and speech_started in done:
                 done, _ = await asyncio.wait(
-                    {receive, input_task, stop_after_turn},
+                    {receive, input_task, stop_after_turn, background},
                     return_when=asyncio.FIRST_COMPLETED,
                 )
                 if input_task in done:
@@ -447,6 +502,9 @@ class VoiceSession:
                     raise RuntimeError("Voice input stopped unexpectedly")
                 if stop_after_turn in done:
                     return None
+                if receive not in done:
+                    self._background_wake.clear()
+                    return _BackgroundWake()
                 turn_input = receive.result()
             else:
                 return None
@@ -455,7 +513,13 @@ class VoiceSession:
         finally:
             waiters = tuple(
                 waiter
-                for waiter in (receive, stop_after_turn, speech_started, timer)
+                for waiter in (
+                    receive,
+                    stop_after_turn,
+                    speech_started,
+                    timer,
+                    background,
+                )
                 if waiter is not None
             )
             for waiter in waiters:
@@ -477,6 +541,15 @@ class VoiceSession:
         asr_result: ASRResult | None = None,
         input_audio: AudioChunk | None = None,
     ) -> TurnState:
+        await self._prepare_context()
+        if source is InputSource.BACKGROUND and (
+            self._voice_input.in_progress or not self._inputs.empty()
+        ):
+            return TurnState.INTERRUPTED
+        # Every new turn sees the accepted context. Interruption must not re-arm
+        # a report whose response has already started.
+        self._background_pending = False
+        self._background_wake.clear()
         self._turn_id += 1
         turn_id = self._turn_id
         self._emit(

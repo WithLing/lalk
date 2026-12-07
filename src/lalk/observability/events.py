@@ -63,6 +63,7 @@ class InputSource(StrEnum):
     OPENING = "opening"
     PROACTIVE = "proactive"
     FOLLOWUP = "followup"
+    BACKGROUND = "background"
 
 
 class SynthesisState(StrEnum):
