@@ -531,3 +531,49 @@ def test_background_turn_does_not_display_an_internal_user_message():
     turn = view.snapshot()["turns"][0]
     assert turn["source"] == "background"
     assert turn["user_text"] == ""
+
+
+@pytest.mark.parametrize("realtime", [False, True])
+def test_worker_reports_survive_interruption_and_reconnect(realtime):
+    from lalk.realtime import BackgroundMessage
+
+    view = RuntimeView("running")
+    view.realtime_mode = realtime
+    view.on_event(UserInputEvent(
+        session_id="session", turn_id=1, source=InputSource.TEXT, text="检查 README"
+    ))
+    view.on_event(TurnEvent(session_id="session", turn_id=1, state=TurnState.STARTED))
+    queue = view.subscribe()
+    queue.get_nowait()
+    message = BackgroundMessage("child", "run", "completed", "检查结果", True)
+    assert view.add_worker_report(message, "检查 README")
+    event = queue.get_nowait()
+    assert event["type"] == "worker.report"
+    assert event["data"]["turn"]["assistant"]["parts"][0]["content"] == "检查结果"
+    assert view._active_turn_id == 1
+    assert not view.add_worker_report(message, "检查 README")
+    view.on_event(
+        TurnEvent(session_id="session", turn_id=1, state=TurnState.INTERRUPTED)
+    )
+    restored = RuntimeView("idle", turns=view.persisted_turns())
+    assert not restored.add_worker_report(message, "检查 README")
+    assert restored.snapshot()["turns"][-1] == event["data"]["turn"]
+    restored.new_conversation()
+    assert restored.snapshot()["turns"] == []
+
+
+def test_worker_reports_show_questions_and_failures_but_not_progress():
+    from lalk.realtime import BackgroundMessage
+
+    view = RuntimeView("idle")
+    assert not view.add_worker_report(
+        BackgroundMessage("child", "run", "message", "读取中"), "检查 README"
+    )
+    assert view.add_worker_report(
+        BackgroundMessage("child", "run", "message", "需要检查哪个版本？", True),
+        "检查 README",
+    )
+    assert view.add_worker_report(
+        BackgroundMessage("child", "run", "failed", "无法读取文件", True), "检查 README"
+    )
+    assert len(view.persisted_turns()) == 2

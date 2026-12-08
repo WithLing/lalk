@@ -696,6 +696,9 @@ class RuntimeController:
         session = self._session
         if parent_id != self._message_history.conversation_id:
             return False
+        child = self.subagents.children.get(message.task_id)
+        if self.view.add_worker_report(message, child.title if child else "后台任务"):
+            await self._save_history()
         content = "[Background task data]\n" + json.dumps(
             {
                 "task_id": message.task_id,

@@ -149,6 +149,9 @@ function applyEvent(state: RuntimeState, event: RuntimeEventMessage): RuntimeSta
   const eventSessionId = dataString(data, "session_id");
 
   switch (event.type) {
+    case "worker.report":
+      turns = [...turns, data.turn as Turn];
+      break;
     case "audio.input_level":
       inputLevel = dataNumber(data, "level");
       inputGate = data.gate_mode == null

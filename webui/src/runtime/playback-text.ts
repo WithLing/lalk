@@ -54,7 +54,7 @@ export function alignPartsToPlayback(
   const visibleSourceLength = sourcePrefixForPlayback(source, spokenText);
   let sourceOffset = 0;
   return parts.flatMap<AssistantPart>((part) => {
-    if (part.type === "tool") return [part];
+    if (part.type !== "text") return [part];
 
     const visibleLength = Math.max(
       0,
@@ -67,8 +67,8 @@ export function alignPartsToPlayback(
 }
 
 export function conversationScrollKey(turns: Turn[]): string {
-  const turn = turns.at(-1);
-  if (!turn) return "empty";
+  const turn = turns.filter((entry) => entry.assistant.parts[0]?.type !== "worker_report").at(-1);
+  if (!turn) return `reports:${turns.length}`;
 
   const tools = turn.assistant.parts
     .filter((part) => part.type === "tool")

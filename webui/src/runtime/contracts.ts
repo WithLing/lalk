@@ -49,7 +49,16 @@ export interface ToolPart {
   file_changes?: FileChange[];
 }
 
-export type AssistantPart = TextPart | ToolPart;
+export interface WorkerReportPart {
+  type: "worker_report";
+  task_id: string;
+  run_id: string;
+  kind: string;
+  title: string;
+  content: string;
+}
+
+export type AssistantPart = TextPart | ToolPart | WorkerReportPart;
 
 export interface TurnMetrics {
   vad_confirmation_ms: number | null;
@@ -149,6 +158,7 @@ export interface RuntimeEventMessage {
   type:
     | "realtime.update"
     | "background.message"
+    | "worker.report"
     | "worker.state"
     | "worker.text"
     | "worker.activity"

@@ -1176,3 +1176,33 @@ button:disabled {
 .desktop-main .conversation-scroll {
   scroll-behavior: auto;
 }
+
+/* Delegation receipts and worker reports share a quiet inline disclosure. */
+.subagent-disclosure {
+  min-width: 0;
+  margin: 8px 0 20px;
+  padding-left: 12px;
+  border-left: 2px solid var(--border);
+  font-size: 13px;
+}
+.subagent-disclosure > summary {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 8px 0;
+  list-style: none;
+  cursor: pointer;
+}
+.subagent-disclosure > summary::-webkit-details-marker { display: none; }
+.subagent-disclosure .ui-glyph { width: 16px; height: 16px; flex-shrink: 0; }
+.subagent-heading { flex: 1; min-width: 0; overflow-wrap: anywhere; font-weight: 500; }
+.subagent-status { color: #858585; font-size: 11px; white-space: nowrap; }
+.subagent-chevron { display: flex; color: #858585; }
+.subagent-disclosure[open] > summary .subagent-chevron { transform: rotate(90deg); }
+.subagent-body { border-top: 1px solid var(--border); padding-top: 14px; margin-top: 6px; overflow-wrap: anywhere; line-height: 1.7; }
+.subagent-body pre { max-width: 100%; overflow: auto; }
+.subagent-caption { color: #858585; font-size: 11px; margin-bottom: 10px; }
+.subagent-receipt { color: #858585; font-size: 12px; margin-top: 14px; }
+.subagent-receipt.error, .subagent-disclosure.failed .subagent-status { color: #b42318; }
+.subagent-link { display: inline-flex; align-items: center; gap: 6px; border: 0; background: transparent; color: #777; padding: 8px 0; font-size: 12px; cursor: pointer; }
+.subagent-link:hover { color: #171717; }

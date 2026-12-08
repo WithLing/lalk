@@ -379,3 +379,22 @@ describe("realtime transcript handoff", () => {
     }
   });
 });
+
+
+it("keeps worker reports through snapshots without clearing the user's live speech", () => {
+  const report = {
+    session_id: "worker-reports", turn_id: -1, source: "background" as const,
+    user_text: "", state: "completed" as const, metrics: null, error: null,
+    assistant: { parts: [{ type: "worker_report" as const, task_id: "task", run_id: "run",
+      kind: "completed", title: "检查 README", content: "结果" }],
+      spoken_text: "", playback_state: null },
+  };
+  const before = { ...initialRuntimeState, liveTranscript: { text: "我还想", is_final: false, language: "zh" } };
+  const state = runtimeReducer(before, { type: "event", event: event(1, "worker.report", { turn: report }) });
+  expect(state.turns).toEqual([report]);
+  expect(state.liveTranscript).toEqual(before.liveTranscript);
+  expect(runtimeReducer(state, { type: "event", event: event(1, "worker.report", { turn: report }) }).turns).toHaveLength(1);
+  const restored = runtimeReducer(state, { type: "snapshot", snapshot: { ...snapshot, sequence: 1, turns: [report] } });
+  expect(restored.turns).toEqual([report]);
+  expect(runtimeReducer(restored, { type: "conversation.new" }).turns).toEqual([]);
+});

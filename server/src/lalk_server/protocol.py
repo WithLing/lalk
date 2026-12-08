@@ -33,6 +33,7 @@ from lalk.observability import (
     VoiceEvent,
 )
 from lalk.observability.events import BackgroundTaskEvent, RealtimeResponseEvent
+from lalk.realtime import BackgroundMessage
 
 from .proactive import ProactiveRequest
 
@@ -220,6 +221,37 @@ class RuntimeView:
                         tool = data["tool"]
                         entry["tools"][tool["call_id"]] = copy.deepcopy(tool)
         self._publish(data["type"], data)
+
+    def add_worker_report(self, message: BackgroundMessage, title: str) -> bool:
+        """Keep visible worker reports independent of the current speech turn."""
+        if message.kind not in {"completed", "failed"} and not message.request_reply:
+            return False
+        report = {
+            "type": "worker_report",
+            "task_id": message.task_id,
+            "run_id": message.run_id,
+            "kind": message.kind,
+            "title": title,
+            "content": message.content,
+        }
+        for turn in self.turns:
+            if report in turn["assistant"]["parts"]:
+                return False
+        # Presentation-only turns never enter the model's history or active turn map.
+        turn = {
+            "session_id": "worker-reports",
+            "turn_id": -1
+            - sum(t["session_id"] == "worker-reports" for t in self.turns),
+            "source": "background",
+            "user_text": "",
+            "state": "completed",
+            "assistant": {"parts": [report], "spoken_text": "", "playback_state": None},
+            "metrics": None,
+            "error": None,
+        }
+        self.turns.append(turn)
+        self._publish("worker.report", {"turn": copy.deepcopy(turn)})
+        return True
 
     @property
     def realtime_turn_id(self) -> int:

@@ -661,6 +661,8 @@ async def test_pipeline_router_reuses_tools_and_persists_background(
     saved = load_history(runtime._history_path)
     assert "result" in str(saved.messages)
     assert not saved.realtime_messages
+    assert len(saved.turns) == 1
+    assert saved.turns[0]["assistant"]["parts"][0]["content"] == "result"
     assert session._background_pending
     assert not await runtime._deliver_report("different-parent", report)
 

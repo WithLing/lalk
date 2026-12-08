@@ -26,7 +26,7 @@ export default function App() {
   const configBusy =
     active ||
     state.workers.some((w) => w.status === "pending" || w.status === "running");
-  const latestTurn = state.turns.at(-1);
+  const latestTurn = state.turns.filter((turn) => turn.assistant.parts[0]?.type !== "worker_report").at(-1);
   const interruption =
     latestTurn?.state === "interrupted"
       ? `${latestTurn.session_id}:${latestTurn.turn_id}`

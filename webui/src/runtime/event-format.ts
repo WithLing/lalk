@@ -40,6 +40,7 @@ export function formatEvent(message: RuntimeEventMessage): string {
     case "background.message": return `后台报告 · ${value(data, "content")}`;
     case "worker.state": return `后台任务 · ${String((data.child as Record<string, unknown>)?.status ?? "")}`;
     case "worker.tool": return `Worker · ${String((data.tool as Record<string, unknown>)?.name ?? "")} · ${String((data.tool as Record<string, unknown>)?.state ?? "")}`;
+    case "worker.report": return "Sub Agent 返回结果";
     case "worker.text": return "Worker 回复更新";
     case "worker.activity": return "Worker 生成进度更新";
     case "worker.error": return value(data, "message");

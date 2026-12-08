@@ -2,6 +2,7 @@ import type { AssistantPart } from "../runtime/contracts";
 import { MarkdownMessage } from "./MarkdownMessage";
 import { ToolPart } from "./ToolPart";
 import { Icon } from "./DesktopUI";
+import { SubAgentCall, WorkerReport } from "./SubAgentActivity";
 
 export function ConversationMessage({
   role,
@@ -50,6 +51,10 @@ export function MessageParts({
               streaming={streaming && index === parts.length - 1}
             />
           );
+        if (part.type === "worker_report")
+          return <WorkerReport key={`${part.task_id}-${part.run_id}-${index}`} part={part} onOpenWorker={onOpenWorker} />;
+        if (part.name === "sub_agent")
+          return <SubAgentCall key={part.call_id} part={part} onOpenWorker={onOpenWorker} />;
         let taskId: string | undefined;
         if (part.name === "sub_agent" || part.name === "send_message") {
           try {
