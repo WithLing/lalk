@@ -715,6 +715,7 @@ export function ConfigurationPage({
           </section>
           {mode === "realtime" ? (
             <>
+              {group("模型", "选择实时语音模型。", realtime.model, "realtime")}
               {group(
                 "音色",
                 "选择实时对话使用的声音。",
@@ -722,7 +723,6 @@ export function ConfigurationPage({
                 "voice",
                 true,
               )}
-              {group("模型", "选择实时语音模型。", realtime.model, "realtime")}
               {group(
                 "后台 Agent",
                 "执行复杂任务，保持主对话继续。",
@@ -738,12 +738,6 @@ export function ConfigurationPage({
             </>
           ) : (
             <>
-              {group(
-                "语音识别",
-                "将输入语音转换为文字。",
-                asrProvider === "qwen_audio" ? "阿里云" : "火山引擎",
-                "asr",
-              )}
               <section className="settings-group">
                 <strong>任务执行方式</strong>
                 <p>Single 由当前 Agent 执行；Multi 由 Router 分发给 Sub Agent。</p>
@@ -752,6 +746,12 @@ export function ConfigurationPage({
                   <button aria-pressed={pipelineRouterEnabled} onClick={() => changeAgent(() => setPipelineRouterEnabled(true))}>Multi</button>
                 </div>
               </section>
+              {group(
+                "语音识别",
+                "将输入语音转换为文字。",
+                asrProvider === "qwen_audio" ? "阿里云" : "火山引擎",
+                "asr",
+              )}
               {pipelineRouterEnabled && group("Router", "承接对话、快速查询与任务分发。", asText(routerProvider.model), "router")}
               {group(
                 pipelineRouterEnabled ? "后台 Agent" : "模型",
