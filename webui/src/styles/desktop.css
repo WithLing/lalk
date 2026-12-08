@@ -304,7 +304,17 @@ button:disabled {
   font-size: 12px;
 }
 .desktop-shell .turn-group {
-  margin-bottom: 24px;
+  gap: 16px;
+  margin-bottom: 20px;
+}
+.desktop-shell .turn-group:last-child {
+  margin-bottom: 0;
+}
+/* The turn owns spacing; child margins must not add a second gap. */
+.desktop-shell .turn-group > .message-row,
+.desktop-shell .turn-group > .message-tool,
+.desktop-shell .turn-group > .subagent-disclosure {
+  margin: 0;
 }
 .desktop-shell .turn-state {
   margin: 10px 0 20px;
@@ -314,6 +324,14 @@ button:disabled {
 .message-tool {
   margin: 4px 0 18px;
   min-width: 0;
+}
+.desktop-shell .message-tool {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+.desktop-shell .message-tool > .tool-row {
+  margin: 0;
 }
 .task-link {
   display: flex;
